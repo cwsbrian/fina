@@ -143,6 +143,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
           throw new Error(r.error.message ?? "Sign in failed");
         }
       }
+      if (search?.get("sig")) return; // OAuth client plugin continues the signed request.
       router.replace(safeFrom ?? "/home");
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : "Auth failed");

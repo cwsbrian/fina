@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Role } from "@fina/shared";
 import { prisma } from "../db.js";
 import { assertMembership, MembershipError, type AssertedMembership } from "./membership.js";
+import { currentMcpPrincipal } from "./mcp-principal.js";
 
 export class HttpError extends Error {
   readonly statusCode: number;
@@ -40,6 +41,8 @@ export async function requireSession(
   req: FastifyRequest,
   app: FastifyInstance,
 ): Promise<{ userId: string; email: string }> {
+  const mcpPrincipal = currentMcpPrincipal(req);
+  if (mcpPrincipal) return mcpPrincipal;
   const headers = buildHeadersFromRequest(req);
   const s = await app.fina.auth.api.getSession({ headers });
   if (!s?.user) throw new HttpError(401, "unauthenticated");

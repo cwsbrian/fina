@@ -26,6 +26,7 @@ export * from "./dto/health.js";
 export * from "./dto/subscription.js";
 export * from "./dto/goals.js";
 export * from "./dto/admin.js";
+export * from "./dto/mcp.js";
 
 // Validators (pure helpers used by both API services and frontend forms)
 export * from "./validation/money.js";

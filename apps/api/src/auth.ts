@@ -1,7 +1,10 @@
 import { betterAuth, APIError } from "better-auth";
 import { createAuthMiddleware } from "better-auth/api";
 import { prismaAdapter } from "better-auth/adapters/prisma";
-import { magicLink, emailOTP } from "better-auth/plugins";
+import { magicLink, emailOTP, jwt } from "better-auth/plugins";
+import { mcp } from "@better-auth/mcp";
+import { cimd } from "@better-auth/cimd";
+import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { expo } from "@better-auth/expo";
 import { prisma } from "./db.js";
 import type { Env } from "./env.js";
@@ -74,6 +77,7 @@ export function createAuth(env: Env) {
   return betterAuth({
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
+    disabledPaths: ["/token"],
     // Production: the deployed web origin + mobile native scheme.
     // expo() plugin below also injects "fina://" automatically, but listing
     // it here is defensive — if the plugin chain ever changes, Better Auth
@@ -129,6 +133,19 @@ export function createAuth(env: Env) {
     // the local account are verified.
     account: { accountLinking: { enabled: true } },
     plugins: [
+      jwt({ disableSettingJwtHeader: true }),
+      mcp({
+        loginPage: `${env.WEB_APP_URL}/sign-in`,
+        consentPage: `${env.WEB_APP_URL}/mcp/consent`,
+        resource: new URL("/mcp", env.BETTER_AUTH_URL).toString(),
+        resources: [{
+          identifier: new URL("/mcp", env.BETTER_AUTH_URL).toString(),
+          allowedScopes: ["mcp:read", "mcp:write"],
+        }],
+        scopes: ["openid", "profile", "offline_access", "mcp:read", "mcp:write"],
+        refreshTokenReuseInterval: 0,
+      }),
+      cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
       // Expo plugin enables mobile native scheme (e.g. `fina://`) as a
       // trusted origin and stops Better Auth from rejecting requests with
       // "missing or null origin" — React Native fetch doesn't send Origin

@@ -3,19 +3,19 @@ import { z } from "zod";
 import { prisma } from "../db.js";
 import { HttpError, requireWorkspaceContext } from "../auth/context.js";
 
-const AccountsQuerySchema = z.object({
+export const AccountsQuerySchema = z.object({
   // Archived accounts (archivedAt IS NOT NULL) are excluded by default — they
   // belong to disconnected Plaid items and the UI hides them per spec. Pass
   // `?includeArchived=true` to include them (e.g. transaction-history views).
   includeArchived: z.enum(["true", "false"]).transform((v) => v === "true").optional().default("false"),
 });
 
-const CreateAccountBody = z.object({
+export const CreateAccountBody = z.object({
   name: z.string().trim().min(1).max(80),
   type: z.string().max(40).optional(),
 });
 
-const PatchAccountBody = z
+export const PatchAccountBody = z
   .object({
     name: z.string().trim().min(1).max(80).optional(),
     archived: z.boolean().optional(),

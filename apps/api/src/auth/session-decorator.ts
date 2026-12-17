@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { currentMcpPrincipal } from "./mcp-principal.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -13,6 +14,11 @@ declare module "fastify" {
  *  reads it. */
 export function registerSessionDecorator(app: FastifyInstance): void {
   app.addHook("onRequest", async (req) => {
+    const mcpPrincipal = currentMcpPrincipal(req);
+    if (mcpPrincipal) {
+      req.userId = mcpPrincipal.userId;
+      return;
+    }
     if (req.url === "/internal/admin" || req.url.startsWith("/internal/admin/")) return;
     try {
       const headers = new Headers();

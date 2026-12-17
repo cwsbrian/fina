@@ -111,6 +111,34 @@ function toMeDTO(
 }
 
 export async function meRoutes(app: FastifyInstance): Promise<void> {
+  // Safe profile projection for MCP. /me also refreshes IAP state and returns
+  // subscription and billing recovery data, which are outside the MCP scope.
+  app.get("/me/profile", async (req, reply) => {
+    try {
+      const session = await requireSession(req, app);
+      const user = await prisma.user.findUnique({
+        where: { id: session.userId },
+        select: {
+          id: true, email: true, name: true, role: true, tz: true, locale: true,
+          morningTime: true, morningBriefFrequency: true, snoozeUntil: true,
+          pauseEnabled: true, notificationPrefs: true, categorizationMode: true,
+        },
+      });
+      if (!user) return reply.code(404).send({ error: "no_user" });
+      return {
+        user: {
+          ...user,
+          morningBriefFrequency: resolveMorningBriefFrequency(user.morningBriefFrequency),
+          snoozeUntil: user.snoozeUntil?.toISOString().slice(0, 10) ?? null,
+          notificationPrefs: resolveNotificationPrefs(user.notificationPrefs),
+        },
+      };
+    } catch (e) {
+      if (e instanceof HttpError) return reply.code(e.statusCode).send({ error: e.code });
+      throw e;
+    }
+  });
+
   app.get("/me", async (req, reply) => {
     try {
       const session = await requireSession(req, app);
