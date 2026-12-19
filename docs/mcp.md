@@ -4,20 +4,38 @@ Fina exposes a remote MCP endpoint at `https://<api-host>/mcp`. Use the same pub
 
 MCP authorization is for existing Fina accounts only. Its signed login page offers password, Google, and Apple sign-in for existing users without a registration option; a signed `/sign-up` URL returns to sign-in. The API rejects registration requests carrying a verified MCP OAuth query, and its user-create hook blocks new users when either the current request or a social provider callback carries trusted MCP authorization context. Ordinary email, social, and invitation registration remain available without changing existing clients. Create and verify an account before starting a separate MCP connection. No MCP tool creates a Fina user account.
 
+## Connect Meta Muse with OAuth
+
+1. In Meta Muse, ask: “Create a custom connector named Fina. Use remote MCP over Streamable HTTP at `https://api.withfina.com/mcp` with OAuth.” If Muse asks for setup details, supply the same URL and choose OAuth.
+2. Open Muse’s **Connect** or **Sign in** prompt. On Fina’s sign-in page, use your existing Fina email and password, Google, or Apple account. Create and verify your Fina account separately first if needed.
+3. On the Fina consent page, open **Connection details** and check that the callback is `https://agent.meta.ai/api/hatch/oauth/callback`. Choose **Select workspaces** for fixed access or **All workspaces** to include workspaces you join later. Review the requested permissions and approve. The browser returns to Muse.
+4. Ask Muse to list your Fina workspaces. Use **Settings → Account → AI connections** in Fina to edit or pause access. If Muse cached the previous discovery result, remove the unfinished connector and add it again after the API update is live.
+
+Fina publishes both CIMD and Dynamic Client Registration. Public registration is limited to Muse’s exact callback with a public client, authorization code, S256 PKCE, and refresh tokens. Fina displays the callback host and assigns the consent screen name based on that callback. [OAuth registration standard](https://www.rfc-editor.org/rfc/rfc7591), [observed Muse request](https://mcptower.com/blog/how-muse-calls-mcp-servers#the-sign-in-a-client-named-muse).
+
+The MCP URL must appear as the OAuth `resource` during authorization or the initial token exchange. Omitting it in both requests can produce a token that MCP rejects because it lacks the MCP audience. Verify the actual Muse connector on this path after deployment.
+
+## Connect with an MCP API key
+
+1. Sign into Fina. On web, open **Settings → Account → AI connections**. On mobile, open **More → AI Connections**.
+2. Choose **New API key**. Name it, choose **Read only** or **Read and write**, and select its workspaces. The default expiration is 30 days. **No expiration** supports agents that need continuing access.
+3. Copy the key when Fina shows it. Configure the client to send `Authorization: Bearer <key>` when it calls `https://api.withfina.com/mcp`. In Muse, use the secure credential prompt if it offers Bearer authentication. Keep the key in the client’s credential store.
+4. Edit, pause, resume, or revoke the key in AI Connections. Changes take effect on the next request. If Fina can’t confirm creation, retry the same request. A key that was already created will appear in the list, and you can revoke it and create a replacement if its secret was lost. Name and permission changes keep your earlier workspace selection, including workspaces you may rejoin later. Use **Replace workspace selection** to change that list.
+
 ## Deployment
 
-1. Deploy the database migration `20261217153500_mcp_oauth` before deploying the API. It adds Better Auth's JWT key and OAuth client, resource, consent, and token tables.
+1. Apply pending database migrations before deploying the API, including `20261219140000_mcp_api_keys` and `20261219150000_mcp_api_key_creation_attempts`.
 2. Set `BETTER_AUTH_URL` to the public API origin and `WEB_APP_URL` to the public web origin. Production MCP resources require HTTPS. The API uses the existing `BETTER_AUTH_SECRET` to protect OAuth state; do not change that secret during the rollout.
 3. Deploy API and web together. The web app supplies `/sign-in` and `/mcp/consent` for authorization.
 4. In an MCP client that supports Client ID Metadata Documents and OAuth, add `https://<api-host>/mcp` as a remote server. Request `mcp:read` and `mcp:write` (and `offline_access` for refresh tokens). The client must use the MCP URL as its OAuth `resource` parameter. The OAuth provider is based on Better Auth's [MCP integration](https://better-auth.com/docs/plugins/mcp) and the transport uses the [official TypeScript MCP SDK](https://ts.sdk.modelcontextprotocol.io/v2/).
 
 The API build uses CommonJS and the OAuth plugin is published as an ES module. Run the built API on Node 20.19 or later, which supports loading it from CommonJS.
 
-Fina uses CIMD for client identity. It does not allow anonymous dynamic client registration. Older MCP clients that only support DCR need a separately registered OAuth client; do not enable unauthenticated DCR to work around this. The SDK serves the current 2026 protocol and the stateless 2025 Streamable HTTP protocol.
+The SDK serves the current 2026 protocol and the stateless 2025 Streamable HTTP protocol.
 
 ## Tools
 
-Each tool name describes one fixed Fina API operation. Its advertised input schema shows required path parameters, query filters, and JSON body fields. Supply `params` for path parameters (for example `{ "id": "workspace-id", "txId": "transaction-id" }`), `query` for URL query values, and `body` for writes. Workspace routes derive the workspace header from `params.id`; `create_chat_thread` instead requires a top-level `workspaceId` argument because its API route has no workspace ID in the URL. List workspaces first to obtain an authorized ID. The normal route validates the body and enforces membership, role, tier, and rate limits. The `mcp:write` OAuth grant authorizes a client to perform writes without a separate server-side prompt for each action; approve only a client you trust with those changes.
+Each tool name describes one fixed Fina API operation. Its advertised input schema shows required path parameters, query filters, and JSON body fields. Supply `params` for path parameters (for example `{ "id": "workspace-id", "txId": "transaction-id" }`), `query` for URL query values, and `body` for writes. Workspace routes derive the workspace header from `params.id`. Supply a top-level `workspaceId` when calling `create_chat_thread`. List workspaces first to obtain an authorized ID. The normal route validates the body and enforces membership, role, tier, and rate limits. Clients with the `mcp:write` OAuth grant or a read/write key can perform writes after the initial approval.
 
 The catalog is defined in `apps/api/src/mcp/operations.ts`, with tool descriptions and input schemas in `apps/api/src/mcp/catalog.ts`. It currently covers profile, workspaces and members, accounts, transactions, categories, budgets, analysis, recurring expenses, schedules, goals, invitations, chat, and action intents. Both profile tools use `/me/profile`, a profile-only response that excludes billing data and does not refresh IAP state. The profile write retains the ordinary `/me` validation and update rules.
 

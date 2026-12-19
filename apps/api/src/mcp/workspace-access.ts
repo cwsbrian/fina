@@ -19,6 +19,11 @@ export function serializeAccess(policy: McpWorkspaceAccess, availableIds: Set<st
   };
 }
 
+export function unavailableWorkspaceCount(policy: McpWorkspaceAccess | null | undefined, availableIds: Set<string>) {
+  const count = policy?.mode === "selected" ? policy.workspaceIds.filter((id) => !availableIds.has(id)).length : 0;
+  return count ? { unavailableWorkspaceCount: count } : {};
+}
+
 export async function memberWorkspaces(userId: string): Promise<WorkspaceSummary[]> {
   const memberships = await prisma.membership.findMany({
     where: { userId },
@@ -28,16 +33,16 @@ export async function memberWorkspaces(userId: string): Promise<WorkspaceSummary
   return memberships.map(({ role, workspace }) => ({ ...workspace, role }));
 }
 
-export async function validateWorkspaceChange(userId: string, change: McpWorkspaceChange) {
-  if (change.selection.mode !== "selected") return [];
-  const workspaceIds = [...new Set(change.selection.workspaceIds)];
-  const count = await prisma.membership.count({ where: { userId, workspaceId: { in: workspaceIds } } });
+export async function validateWorkspaceSelection(userId: string, selection: McpWorkspaceChange["selection"], db: Pick<Prisma.TransactionClient, "membership"> = prisma) {
+  if (selection.mode !== "selected") return [];
+  const workspaceIds = [...new Set(selection.workspaceIds)];
+  const count = await db.membership.count({ where: { userId, workspaceId: { in: workspaceIds } } });
   if (count !== workspaceIds.length) throw new HttpError(400, "invalid_workspace_selection");
   return workspaceIds;
 }
 
 export async function saveWorkspaceAccess(userId: string, clientId: string, change: McpWorkspaceChange) {
-  const workspaceIds = await validateWorkspaceChange(userId, change);
+  const workspaceIds = await validateWorkspaceSelection(userId, change.selection);
   const data = { mode: change.selection.mode, workspaceIds };
   const client = await prisma.oauthClient.findFirst({
     where: { clientId, ...activeMcpConsent(userId) },
