@@ -7,6 +7,8 @@ import { withMcpPrincipal, type McpPrincipal } from "../auth/mcp-principal.js";
 import { OPERATIONS, type Operation } from "./operations.js";
 import { toolDescription, toolInputSchema } from "./catalog.js";
 import { loadWorkspaceAccess } from "./workspace-access.js";
+import { authenticateMcpKey, mcpKeyFromAuthorization } from "./api-keys.js";
+import { userKey } from "../auth/session-decorator.js";
 
 type Input = {
   params?: Record<string, string>;
@@ -93,7 +95,7 @@ async function permitsTool(operation: Operation, args: Input, principal: McpPrin
 function makeServer(
   app: FastifyInstance,
   user: Pick<McpPrincipal, "userId" | "email">,
-  clientId: string,
+  loadAccess: () => ReturnType<typeof loadWorkspaceAccess>,
   remoteAddress: string,
   scopes: Set<string>,
 ) {
@@ -110,7 +112,7 @@ function makeServer(
       if (!scopes.has(method === "GET" ? "mcp:read" : "mcp:write")) return result({ error: "insufficient_scope" }, true);
       try {
         const path = pathFor(template, args);
-        const access = await loadWorkspaceAccess(user.userId, clientId);
+        const access = await loadAccess();
         if (!access || access.mode === "paused") return result({ error: "workspace_access_denied" }, true);
         const memberships = await prisma.membership.findMany({
           where: {
@@ -156,6 +158,9 @@ function makeServer(
 
 export async function mcpRoutes(app: FastifyInstance): Promise<void> {
   const resource = new URL("/mcp", app.fina.env.BETTER_AUTH_URL).toString();
+  // All personal keys belonging to a user share this bucket, independently
+  // of the outer IP limit. Internal dispatch retains the tool route's limits.
+  const checkKeyLimit = app.createRateLimit?.({ max: 120, timeWindow: 60_000, keyGenerator: userKey });
   // Stateless MCP has no server-initiated event stream. The transport spec
   // requires 405 for an unsupported GET on the same endpoint.
   app.get("/mcp", async (req, reply) => {
@@ -176,6 +181,22 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
       headers,
       body: JSON.stringify(req.body ?? {}),
     });
+    async function serve(
+      request: Request,
+      user: { id: string; email: string },
+      scopes: Set<string>,
+      loadAccess: () => ReturnType<typeof loadWorkspaceAccess>,
+    ) {
+      const handler = createMcpHandler(() => makeServer(app, { userId: user.id, email: user.email }, loadAccess, req.ip, scopes), {
+        legacy: "stateless",
+      });
+      try {
+        return await handler.fetch(request);
+      } finally {
+        await handler.close();
+      }
+    }
+
     const protectedHandler = requireMcpAuth(app.fina.auth, async (request, claims) => {
       if (typeof claims.sub !== "string") return new Response("Invalid user", { status: 401 });
       const clientId = claims.azp;
@@ -192,16 +213,30 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
         if (!session) return new Response("Expired user session", { status: 401 });
       }
       const scopes = new Set(typeof claims.scope === "string" ? claims.scope.split(" ") : []);
-      const handler = createMcpHandler(() => makeServer(app, { userId: user.id, email: user.email }, clientId, req.ip, scopes), {
-        legacy: "stateless",
-      });
-      try {
-        return await handler.fetch(request);
-      } finally {
-        await handler.close();
-      }
+      return serve(request, user, scopes, () => loadWorkspaceAccess(user.id, clientId));
     }, { resource, challengeScopes: ["mcp:read", "mcp:write"] });
-    const response = await protectedHandler(webRequest);
+
+    let response: Response;
+    const secret = mcpKeyFromAuthorization(req.headers.authorization);
+    if (secret !== undefined) {
+      const key = await authenticateMcpKey(secret);
+      if (!key) {
+        return reply.header("www-authenticate", 'Bearer error="invalid_token"').code(401).send({
+          jsonrpc: "2.0", id: null, error: { code: -32000, message: "Invalid or inactive MCP API key" },
+        });
+      }
+      req.userId = key.user.id;
+      const limit = await checkKeyLimit?.(req);
+      if (limit && !limit.isAllowed && limit.isExceeded) {
+        return reply.header("retry-after", limit.ttlInSeconds).code(429).send({ error: "rate_limit_exceeded" });
+      }
+      const scopes = new Set(key.permission === "read_write" ? ["mcp:read", "mcp:write"] : ["mcp:read"]);
+      response = await serve(webRequest, key.user, scopes, async () => ({
+        mode: key.allWorkspaces ? "all" : "selected", workspaceIds: key.workspaceIds,
+      }));
+    } else {
+      response = await protectedHandler(webRequest);
+    }
     reply.code(response.status);
     response.headers.forEach((value, key) => reply.header(key, value));
     return reply.send(Buffer.from(await response.arrayBuffer()));

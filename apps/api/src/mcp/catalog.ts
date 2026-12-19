@@ -121,7 +121,7 @@ const descriptions: Record<OperationName, string> = {
 };
 
 export function toolDescription(name: OperationName, method: string, path: string): string {
-  return `${descriptions[name]} ${method} ${path}. The ordinary API enforces validation, membership, role, entitlement, and rate limits. ${method === "GET" ? "Requires mcp:read." : "Requires the previously approved mcp:write OAuth grant; this call does not prompt the user again."}`;
+  return `${descriptions[name]} ${method} ${path}. The ordinary API enforces validation, membership, role, entitlement, and rate limits. ${method === "GET" ? "Requires mcp:read." : "Requires previously approved mcp:write access. This call does not prompt the user again."}`;
 }
 
 export function toolInputSchema(name: OperationName, path: string) {
