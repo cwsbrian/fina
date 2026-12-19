@@ -101,13 +101,19 @@ end
 desc "Verify account access before starting production store builds"
 lane :preflight_stores do |options|
   version, = store_release_notes(options)
-  apple_api_key
-  current_app_store_version(version)
-  google_play_track_version_codes(
-    package_name: ANDROID_PACKAGE_NAME,
-    track: "production",
-    json_key: google_key_path
-  )
+  platform = options.fetch(:platform, "both")
+  UI.user_error!("Choose ios, android, or both") unless %w[ios android both].include?(platform)
+  if %w[ios both].include?(platform)
+    apple_api_key
+    current_app_store_version(version)
+  end
+  if %w[android both].include?(platform)
+    google_play_track_version_codes(
+      package_name: ANDROID_PACKAGE_NAME,
+      track: "production",
+      json_key: google_key_path
+    )
+  end
 end
 
 platform :android do

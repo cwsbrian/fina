@@ -14,20 +14,7 @@ fail() {
 }
 
 plan() {
-  local before="${1:-}" requested="${2:-}" previous
-  if [[ -n "$before" ]]; then
-    previous="$(git show "$before:$app_config" | jq -er .expo.version)"
-    if [[ "$previous" == "$version" ]]; then
-      echo "The mobile app version did not change."
-      echo "release=false" >> "$GITHUB_OUTPUT"
-      return
-    fi
-    if git diff --quiet "$before" HEAD -- "patch-notes/$version.md"; then
-      fail "Update patch-notes/$version.md in the same release as the app version."
-    fi
-  elif [[ "$requested" != "$version" ]]; then
-    fail "Choose the version currently on main ($version)."
-  fi
+  [[ "${1:-}" == "$version" ]] || fail "Choose the version currently on main ($version)."
 
   local commit parent intent=""
   while read -r commit; do
@@ -42,7 +29,7 @@ plan() {
   git diff --quiet "$intent" HEAD -- "${release_inputs[@]}" "patch-notes/$version.md" ||
     fail "The mobile release inputs changed after $version was prepared. Release those changes with a new version."
   [[ -s "patch-notes/$version.md" ]] || fail "Missing patch-notes/$version.md."
-  printf 'release=true\nversion=%s\n' "$version" >> "$GITHUB_OUTPUT"
+  echo "Verified Fina $version release inputs."
 }
 
 check_api() {
@@ -143,7 +130,7 @@ publish() {
 }
 
 case "${1:-}" in
-  plan) plan "${2:-}" "${3:-}" ;;
+  plan) plan "${2:-}" ;;
   check-api) check_api ;;
   publish) publish "${2:-}" ;;
   *) fail "Use plan, check-api, or publish." ;;

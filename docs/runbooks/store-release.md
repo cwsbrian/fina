@@ -8,15 +8,15 @@ Keep that section at 500 characters or fewer. The release commands use the secti
 
 ## Production workflow
 
-Merge the new `apps/mobile/app.json` version and its matching `patch-notes/<version>.md` together into `main`. The **Mobile production release** workflow validates the notes, typechecks mobile and API, and waits for the production API to pass its health and native connection checks. Changes that leave the app version unchanged skip publishing.
+Merge the intended `apps/mobile/app.json` version and its matching `patch-notes/<version>.md` into `main`. In GitHub, open **Actions → Mobile production release → Run workflow**, select `main`, enter the version, and choose **both**, **ios**, or **android**. The workflow validates the notes, typechecks mobile and API, and waits for the production API to pass its health and native connection checks.
 
 The workflow uses the EAS production profiles and remote build numbers. It submits the exact iOS build to TestFlight, waits for processing, and uses Fastlane to submit that build to App Review with automatic release after approval. It submits Android to Google Play production and applies the notes to the exact version code. Build and submission completion are separate from store approval and availability.
 
-To validate or retry the version currently on `main`, run **Mobile production release** manually from `main` and enter that version. Dry run validates without store credentials or EAS builds. Turn dry run off to release or resume. The workflow reuses matching finished builds and submissions. If one is still active, retry after it finishes. Changes to the mobile release inputs after the version was prepared require a new version. This workflow and a manual store release should never run for the same version at the same time.
+Select **Dry run** to validate without store credentials or EAS builds. To resume a release, run the same version and select the platform that needs retrying. The workflow reuses matching finished builds and submissions. If one is still active, retry after it finishes. Changes to the mobile release inputs after the version was prepared require a new version. This workflow and a local store release should never run for the same version at the same time.
 
 ### GitHub and EAS setup
 
-Restrict the `mobile-production` GitHub environment to `main`. Configure these environment secrets.
+Restrict the `mobile-production` GitHub environment to `main`. Configure the Expo token and the secrets for the stores you select.
 
 | Secret | Access required |
 | --- | --- |
