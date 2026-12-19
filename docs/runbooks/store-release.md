@@ -6,9 +6,29 @@ Fina uses one release-note source for both stores:
 
 Keep that section at 500 characters or fewer. The release commands use the section exactly as written for both Apple App Store and Google Play.
 
+## Production workflow
+
+Merge the new `apps/mobile/app.json` version and its matching `patch-notes/<version>.md` together into `main`. The **Mobile production release** workflow validates the notes, typechecks mobile and API, and waits for the production API to pass its health and native connection checks. Changes that leave the app version unchanged skip publishing.
+
+The workflow uses the EAS production profiles and remote build numbers. It submits the exact iOS build to TestFlight, waits for processing, and uses Fastlane to submit that build to App Review with automatic release after approval. It submits Android to Google Play production and applies the notes to the exact version code. Build and submission completion are separate from store approval and availability.
+
+To validate or retry the version currently on `main`, run **Mobile production release** manually from `main` and enter that version. Dry run validates without store credentials or EAS builds. Turn dry run off to release or resume. The workflow reuses matching finished builds and submissions. If one is still active, retry after it finishes. Changes to the mobile release inputs after the version was prepared require a new version. This workflow and a manual store release should never run for the same version at the same time.
+
+### GitHub and EAS setup
+
+Restrict the `mobile-production` GitHub environment to `main`. Configure these environment secrets.
+
+| Secret | Access required |
+| --- | --- |
+| `EXPO_TOKEN` | Expo token with permission to build and submit for `cwsbrian/fina` |
+| `FINA_ASC_KEY_P8`, `FINA_ASC_KEY_ID`, `FINA_ASC_ISSUER_ID` | App Store Connect team API key with App Manager or Admin access for Fina |
+| `FINA_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | Google Play service account with the Android Publisher API enabled and production release access for `com.withfina.app` |
+
+In Expo, configure the existing iOS distribution certificate and provisioning profile, Android upload keystore, App Store Connect submission key, and Google Play service account for the production profiles. GitHub uses the Apple and Google secrets for App Review and release notes. EAS uses its configured credentials for signing and uploads.
+
 ## Credentials
 
-Credentials stay outside the repository:
+For local releases, credentials stay outside the repository:
 
 - Apple App Store Connect API key: `~/.config/fina/apple/AuthKey_ZH5Y96UGRV.p8`
 - Google Play service account: `~/.config/fina/google-play-service-account.json`

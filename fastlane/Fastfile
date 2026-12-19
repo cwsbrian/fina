@@ -55,12 +55,13 @@ end
 def apple_api_key
   issuer_id = local_env("FINA_ASC_ISSUER_ID") || local_env("APPLE_ASC_ISSUER_ID")
   UI.user_error!("Missing FINA_ASC_ISSUER_ID or APPLE_ASC_ISSUER_ID") if issuer_id.to_s.empty?
-  UI.user_error!("Missing Apple API key: #{APPLE_KEY_PATH}") unless File.file?(APPLE_KEY_PATH)
+  key_path = ENV.fetch("FINA_ASC_KEY_PATH", APPLE_KEY_PATH)
+  UI.user_error!("Missing Apple API key: #{key_path}") unless File.file?(key_path)
 
   app_store_connect_api_key(
     key_id: ENV.fetch("FINA_ASC_KEY_ID", APPLE_KEY_ID),
     issuer_id: issuer_id,
-    key_filepath: ENV.fetch("FINA_ASC_KEY_PATH", APPLE_KEY_PATH),
+    key_filepath: key_path,
     duration: 1_200,
     in_house: false
   )
@@ -97,6 +98,18 @@ lane :validate_notes do |options|
   UI.success("Fina #{version} store release notes are valid (#{notes.length}/500 characters)")
 end
 
+desc "Verify account access before starting production store builds"
+lane :preflight_stores do |options|
+  version, = store_release_notes(options)
+  apple_api_key
+  current_app_store_version(version)
+  google_play_track_version_codes(
+    package_name: ANDROID_PACKAGE_NAME,
+    track: "production",
+    json_key: google_key_path
+  )
+end
+
 platform :android do
   desc "Update the current Google Play production release notes"
   lane :notes do |options|
@@ -104,14 +117,15 @@ platform :android do
     key_path = google_key_path
     version_code = options[:version_code].to_s.strip
 
-    if version_code.empty?
-      version_codes = google_play_track_version_codes(
-        package_name: ANDROID_PACKAGE_NAME,
-        track: "production",
-        json_key: key_path
-      )
-      UI.user_error!("No Google Play production release found") if version_codes.empty?
-      version_code = version_codes.max.to_s
+    version_codes = google_play_track_version_codes(
+      package_name: ANDROID_PACKAGE_NAME,
+      track: "production",
+      json_key: key_path
+    )
+    UI.user_error!("No Google Play production release found") if version_codes.empty?
+    version_code = version_codes.max.to_s if version_code.empty?
+    unless version_codes.map(&:to_s).include?(version_code)
+      UI.user_error!("Build #{version_code} is not on Google Play production yet. Check Play Console and retry.")
     end
 
     Dir.mktmpdir("fina-play-notes") do |metadata_path|
@@ -181,12 +195,14 @@ platform :ios do
       ).to_s
     end
 
-    _, store_version = current_app_store_version(version)
+    app, store_version = current_app_store_version(version)
     submitted_states = %w[
       WAITING_FOR_REVIEW
       IN_REVIEW
       PENDING_APPLE_RELEASE
       PROCESSING_FOR_DISTRIBUTION
+      READY_FOR_DISTRIBUTION
+      READY_FOR_SALE
     ]
     if store_version && submitted_states.include?(store_version.app_version_state)
       selected_build = store_version.build&.version.to_s
@@ -201,10 +217,21 @@ platform :ios do
       ) if matching_app_store_notes_locales(store_version, notes).empty?
 
       UI.success(
-        "Fina #{version} (#{build_number}) is already #{store_version.app_version_state} " \
-        "and will release automatically after approval"
+        "Fina #{version} (#{build_number}) is already #{store_version.app_version_state}"
       )
       next
+    end
+
+    if options[:wait_for_processing].to_s == "true"
+      FastlaneCore::BuildWatcher.wait_for_build_processing_to_be_complete(
+        app_id: app.id,
+        platform: "IOS",
+        app_version: version,
+        build_version: build_number,
+        poll_interval: 30,
+        timeout_duration: 1_200
+      )
+      api_key = apple_api_key
     end
 
     deliver(
