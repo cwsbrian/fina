@@ -36,6 +36,7 @@ import { billingWebhookRoutes } from "./routes/billing-webhook.js";
 import { billingIapWebhookRoutes } from "./routes/billing-iap-webhook.js";
 import { supportRoutes } from "./routes/support.js";
 import { mcpRoutes } from "./mcp/routes.js";
+import { mcpConsentRoutes, prepareConsent } from "./mcp/consent.js";
 import { createAuth, parseDevOrigins, type FinaAuth } from "./auth.js";
 
 export type AppCtx = {
@@ -59,7 +60,7 @@ export type AppCtx = {
  * getSetCookie() returns the per-spec string[] which Fastify emits as
  * one Set-Cookie header per entry.
  */
-function makeBetterAuthHandler(auth: FinaAuth, env: Env): RouteHandler {
+function makeBetterAuthHandler(app: FastifyInstance, auth: FinaAuth, env: Env): RouteHandler {
   return async (req, reply) => {
     const url = new URL(req.url, env.BETTER_AUTH_URL);
     const headers = new Headers();
@@ -77,7 +78,17 @@ function makeBetterAuthHandler(auth: FinaAuth, env: Env): RouteHandler {
           : JSON.stringify(req.body ?? {});
     const init: RequestInit =
       body === undefined ? { method: req.method, headers } : { method: req.method, headers, body };
-    const response = await auth.handler(new Request(url, init));
+    let response: Response;
+    try {
+      const completeConsent = req.method === "POST" && url.pathname.replace(/\/+$/, "") === "/api/auth/oauth2/consent"
+        ? await prepareConsent(app, req)
+        : undefined;
+      response = await auth.handler(new Request(url, init));
+      await completeConsent?.(response);
+    } catch (error) {
+      if (error instanceof HttpError) return reply.code(error.statusCode).send({ error: error.code });
+      throw error;
+    }
 
     reply.code(response.status);
     response.headers.forEach((value, key) => {
@@ -206,7 +217,7 @@ export async function buildApp(env: Env, opts: BuildAppOpts = {}): Promise<Fasti
     allowedHeaders: ["content-type", "x-workspace-id", "cookie"],
   });
 
-  const betterAuthHandler = makeBetterAuthHandler(auth, env);
+  const betterAuthHandler = makeBetterAuthHandler(app, auth, env);
 
   // Fastify's router (find-my-way) picks the most-specific matching pattern
   // automatically — registration order does NOT matter for correctness. We
@@ -242,6 +253,7 @@ export async function buildApp(env: Env, opts: BuildAppOpts = {}): Promise<Fasti
   await app.register(billingRoutes);
   await app.register(supportRoutes);
   await app.register(mcpRoutes);
+  await app.register(mcpConsentRoutes);
   await app.register(billingIapRoutes);
   await app.register(billingWebhookRoutes);
   await app.register(billingIapWebhookRoutes);

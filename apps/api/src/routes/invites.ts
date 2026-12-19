@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { CreateInviteBody, InviteSignUpBody } from "@fina/shared";
 import { prisma } from "../db.js";
 import { HttpError, requireSession, requireWorkspaceContext } from "../auth/context.js";
+import { currentMcpPrincipal } from "../auth/mcp-principal.js";
 import {
   createInvite,
   listInvites,
@@ -257,7 +258,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
   app.get("/me/incoming-invites", async (req, reply) => {
     try {
       const session = await requireSession(req, app);
-      const invites = await listIncomingInvites(session.email);
+      const invites = await listIncomingInvites(session.email, currentMcpPrincipal(req)?.workspaceIds);
       return {
         invites: invites.map((i) => ({
           id: i.id,
