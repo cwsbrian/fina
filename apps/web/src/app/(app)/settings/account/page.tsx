@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   initials,
@@ -360,6 +361,18 @@ export default function AccountPage() {
           )}
         </div>
       </div>
+
+      <section className={styles.section}>
+        <div className={styles.sectionHead}>
+          <h2 className={styles.sectionTitle}>AI connections</h2>
+        </div>
+        <div className={styles.card}>
+          <p className={styles.cardText}>Manage which workspaces your connected AI clients can access.</p>
+          <div className={styles.formActions}>
+            <Link className="fi-btn" href="/settings/ai-connections">Manage AI connections</Link>
+          </div>
+        </div>
+      </section>
 
       <div className={styles.section}>
         <div className={styles.sectionHead}>

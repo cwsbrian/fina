@@ -7,6 +7,7 @@ import {
 } from "@fina/shared";
 import { prisma } from "../db.js";
 import { HttpError, requireSession, requireWorkspaceContext } from "../auth/context.js";
+import { currentMcpPrincipal } from "../auth/mcp-principal.js";
 import {
   listMembers,
   updateMemberRole,
@@ -44,8 +45,12 @@ export async function workspacesRoutes(app: FastifyInstance): Promise<void> {
   app.get("/workspaces", async (req, reply) => {
     try {
       const session = await requireSession(req, app);
+      const mcp = currentMcpPrincipal(req);
       const memberships = await prisma.membership.findMany({
-        where: { userId: session.userId },
+        where: {
+          userId: session.userId,
+          ...(mcp ? { workspaceId: { in: mcp.workspaceIds } } : {}),
+        },
         include: { workspace: true },
         orderBy: { workspace: { createdAt: "asc" } },
       });

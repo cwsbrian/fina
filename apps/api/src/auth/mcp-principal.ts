@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { FastifyRequest } from "fastify";
 
-export type McpPrincipal = { userId: string; email: string };
+export type McpPrincipal = { userId: string; email: string; workspaceIds: string[] };
 
 const HEADER = "x-fina-internal-mcp-principal";
 const pending = new Map<string, McpPrincipal>();

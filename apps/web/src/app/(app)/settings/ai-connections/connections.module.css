@@ -1,0 +1,12 @@
+.back {
+  display: inline-block;
+  margin-bottom: var(--s-3);
+}
+
+.card {
+  overflow-wrap: anywhere;
+}
+
+.card form {
+  margin-top: var(--s-4);
+}

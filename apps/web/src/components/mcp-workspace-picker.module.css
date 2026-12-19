@@ -1,0 +1,74 @@
+.picker {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--color-ink);
+  font-size: var(--t-body);
+}
+
+.picker legend {
+  margin-bottom: var(--s-2);
+  padding: 0;
+  font-weight: 600;
+}
+
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  min-height: 44px;
+  padding: 7px var(--s-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.option:hover,
+.option:focus-within {
+  background: var(--color-surface-soft);
+}
+
+.option input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  accent-color: var(--color-action);
+}
+
+.option input:focus-visible {
+  outline: 2px solid var(--color-action);
+  outline-offset: 3px;
+}
+
+.option strong {
+  font-weight: 600;
+}
+
+.description,
+.role,
+.empty {
+  color: var(--color-muted);
+  font-size: var(--t-small);
+}
+
+.description {
+  display: block;
+}
+
+.workspaces {
+  margin: 0 0 var(--s-1) var(--s-5);
+  padding: 0 0 0 var(--s-2);
+  border-left: 1px solid var(--color-hairline);
+  list-style: none;
+}
+
+.role {
+  margin-inline-start: var(--s-2);
+  text-transform: capitalize;
+}
+
+.empty {
+  margin: var(--s-1) 0 var(--s-2) var(--s-5);
+}
