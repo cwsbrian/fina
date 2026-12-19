@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
+import { CLIENT_PLATFORM_HEADER } from "@fina/shared";
 import { buildApp } from "../src/server.js";
 import { prisma } from "../src/db.js";
 import { testEnv } from "./helpers/test-env.js";
@@ -131,11 +132,16 @@ describe("MCP OAuth client", () => {
     expect(consentInfo.json().workspaces).toHaveLength(2);
     expect(consentInfo.json().access).toBeNull();
     const selected = { mode: "selected", workspaceIds: [workspaceId, viewerWorkspace.id] };
-    const submit = (body: Record<string, unknown>) => app.inject({
+    const ios = { [CLIENT_PLATFORM_HEADER]: "ios" };
+    const android = { [CLIENT_PLATFORM_HEADER]: "android" };
+    const submit = (body: Record<string, unknown>, originHeaders: Record<string, string> = { origin: env.WEB_APP_URL }) => app.inject({
       method: "POST", url: "/api/auth/oauth2/consent",
-      headers: { cookie: user.cookie, origin: env.WEB_APP_URL, "content-type": "application/json" },
+      headers: { cookie: user.cookie, ...originHeaders, "content-type": "application/json" },
       payload: { oauth_query: consentUrl.search.slice(1), ...body },
     });
+    const nativeConsent = await submit({ accept: true, workspaceAccess: { version: null, selection: selected } }, ios);
+    expect(nativeConsent.statusCode).toBe(403);
+    expect(nativeConsent.json()).toEqual({ error: "invalid_origin" });
     expect((await submit({ accept: false })).json().url).toContain("error=access_denied");
     expect(await prisma.mcpWorkspaceAccess.count({ where: { userId: user.userId, clientId } })).toBe(0);
     expect((await submit({ accept: true })).statusCode).toBe(400);
@@ -156,18 +162,25 @@ describe("MCP OAuth client", () => {
       return app.inject({ method: "POST", url: "/mcp", headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, payload: JSON.stringify({ jsonrpc: "2.0", id: 1, method, ...(params ? { params } : {}) }) });
     }
     const toolCall = (name: string, args: unknown = {}) => mcp("tools/call", { name, arguments: args });
-    const changeAccess = (selection: object, version: number | null, cookie = user.cookie) => app.inject({
+    const changeAccess = (selection: object, version: number | null, cookie = user.cookie, originHeaders: Record<string, string> = { origin: env.WEB_APP_URL }) => app.inject({
       method: "PUT",
       url: "/mcp/connections",
-      headers: { cookie, origin: env.WEB_APP_URL },
+      headers: { cookie, ...originHeaders },
       payload: { clientId, access: { selection, version } },
     });
-    const connections = await app.inject({ url: "/mcp/connections", headers: { cookie: user.cookie } });
+    const connections = await app.inject({ url: "/mcp/connections", headers: { cookie: user.cookie, ...ios } });
+    expect(connections.statusCode).toBe(200);
     expect(connections.json().clients).toEqual([
       { clientId, clientName: "MCP test", access: { version: 0, selection: selected } },
     ]);
     expect((await app.inject({ url: "/mcp/connections", headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(401);
     expect((await changeAccess({ mode: "all" }, 0, "")).statusCode).toBe(401);
+    expect((await changeAccess({ mode: "all" }, 0, "", ios)).statusCode).toBe(401);
+    for (const originHeaders of [{}, { ...ios, origin: "null" }, { ...ios, origin: "https://example.com" }]) {
+      const blocked = await changeAccess({ mode: "all" }, 0, user.cookie, originHeaders);
+      expect(blocked.statusCode).toBe(403);
+      expect(blocked.json()).toEqual({ error: "invalid_origin" });
+    }
     expect((await changeAccess({ mode: "selected", workspaceIds: [foreign.id] }, 0)).statusCode).toBe(400);
     const otherUser = await signUpAndGetCookie(app, { email: `mcp-other-${Date.now()}@example.com` });
     expect((await changeAccess({ mode: "all" }, null, otherUser.cookie)).statusCode).toBe(404);
@@ -344,8 +357,10 @@ describe("MCP OAuth client", () => {
     const ordinaryInvites = await app.inject({ url: "/me/incoming-invites", headers: { cookie: user.cookie } });
     expect(ordinaryInvites.body).toContain(foreign.id);
 
-    expect((await changeAccess({ mode: "all" }, 0)).json().version).toBe(1);
-    expect((await changeAccess({ mode: "paused" }, 0)).statusCode).toBe(409);
+    const nativeSave = await changeAccess({ mode: "all" }, 0, user.cookie, ios);
+    expect(nativeSave.statusCode).toBe(200);
+    expect(nativeSave.json()).toEqual({ version: 1, selection: { mode: "all" } });
+    expect((await changeAccess({ mode: "paused" }, 0, user.cookie, android)).statusCode).toBe(409);
     const joinedAfterAll = await prisma.workspace.create({ data: { name: "Joined after All" } });
     await prisma.membership.create({ data: { workspaceId: joinedAfterAll.id, userId: user.userId, role: "viewer" } });
     expect((await toolCall("list_workspaces")).body).toContain(joinedAfterAll.id);
@@ -357,7 +372,7 @@ describe("MCP OAuth client", () => {
 
     const concurrent = await Promise.all([
       changeAccess({ mode: "paused" }, 1),
-      changeAccess({ mode: "selected", workspaceIds: [workspaceId] }, 1),
+      changeAccess({ mode: "selected", workspaceIds: [workspaceId] }, 1, user.cookie, android),
     ]);
     expect(concurrent.map(({ statusCode }) => statusCode).sort()).toEqual([200, 409]);
     const latest = await prisma.mcpWorkspaceAccess.findUniqueOrThrow({ where: { userId_clientId: { userId: user.userId, clientId } } });
