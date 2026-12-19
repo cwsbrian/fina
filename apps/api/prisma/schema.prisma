@@ -79,6 +79,7 @@ model User {
   oauthrefreshtokens OauthRefreshToken[]
   oauthaccesstokens  OauthAccessToken[]
   oauthconsents      OauthConsent[]
+  mcpWorkspaceAccess McpWorkspaceAccess[]
 
   // Fina relations
   memberships     Membership[]
@@ -701,6 +702,7 @@ model ChatThread {
   title         String?
   lastMessageAt DateTime?
   lastReadAt    DateTime?
+  mcpScopeAmbiguous Boolean @default(false)
   archivedAt    DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
@@ -1036,6 +1038,7 @@ model OauthClient {
   oauthrefreshtokens               OauthRefreshToken[]
   oauthaccesstokens                OauthAccessToken[]
   oauthconsents                    OauthConsent[]
+  mcpWorkspaceAccess               McpWorkspaceAccess[]
 
   @@unique([clientId])
   @@index([userId])
@@ -1157,6 +1160,26 @@ model OauthConsent {
   @@index([clientId])
   @@index([userId])
   @@map("oauthConsent")
+}
+
+enum McpWorkspaceMode {
+  all
+  selected
+  paused
+}
+
+model McpWorkspaceAccess {
+  userId       String
+  clientId     String
+  mode         McpWorkspaceMode
+  workspaceIds String[] @default([])
+  version      Int      @default(0)
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  client       OauthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+
+  @@id([userId, clientId])
+  @@index([clientId])
+  @@map("mcp_workspace_access")
 }
 
 model OauthClientAssertion {

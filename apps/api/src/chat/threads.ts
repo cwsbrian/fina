@@ -39,12 +39,14 @@ export const threadsService = {
 
   async list(input: {
     userId: string;
+    workspaceIds?: string[];
     includeArchived: boolean;
     limit: number;
   }): Promise<ChatThread[]> {
     return prisma.chatThread.findMany({
       where: {
         userId: input.userId,
+        ...(input.workspaceIds ? { workspaceId: { in: input.workspaceIds }, mcpScopeAmbiguous: false } : {}),
         ...(input.includeArchived ? {} : { archivedAt: null }),
       },
       orderBy: [

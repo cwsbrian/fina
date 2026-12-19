@@ -8,6 +8,7 @@ import {
   isPaidFeatureTier,
 } from "@fina/shared";
 import { HttpError, requireSession, requireWorkspaceContext } from "../auth/context.js";
+import { currentMcpPrincipal } from "../auth/mcp-principal.js";
 import { withRateLimit } from "../auth/rate-limit.js";
 import { effectiveTier } from "../auth/tier.js";
 import type { PresentationBlock } from "../chat/blocks.js";
@@ -99,8 +100,10 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
       const session = await requireSession(req, app);
       const includeArchived = parsed.data.include_archived === "true";
       const limit = parsed.data.limit ?? 50;
+      const mcp = currentMcpPrincipal(req);
       const threads = await threadsService.list({
         userId: session.userId,
+        ...(mcp ? { workspaceIds: mcp.workspaceIds } : {}),
         includeArchived,
         limit,
       });
@@ -280,6 +283,9 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
               await prisma.actionIntent.findMany({
                 where: {
                   id: { in: [...intentIds] },
+                  ...(currentMcpPrincipal(req) && thread.workspaceId
+                    ? { workspaceId: thread.workspaceId, userId: session.userId }
+                    : {}),
                   OR: [{ consumedAt: { not: null } }, { expiresAt: { lte: new Date() } }],
                 },
                 select: { id: true },

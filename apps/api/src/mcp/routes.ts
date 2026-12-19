@@ -1,13 +1,12 @@
 import type { FastifyInstance } from "fastify";
-import { WORKSPACE_HEADER, type McpConsentInfoDTO } from "@fina/shared";
+import { WORKSPACE_HEADER } from "@fina/shared";
 import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { requireMcpAuth } from "@better-auth/mcp";
-import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import { prisma } from "../db.js";
-import { requireSession } from "../auth/context.js";
 import { withMcpPrincipal, type McpPrincipal } from "../auth/mcp-principal.js";
-import { OPERATIONS } from "./operations.js";
+import { OPERATIONS, type Operation } from "./operations.js";
 import { toolDescription, toolInputSchema } from "./catalog.js";
+import { loadWorkspaceAccess } from "./workspace-access.js";
 
 type Input = {
   params?: Record<string, string>;
@@ -19,7 +18,9 @@ type Input = {
 function pathFor(template: string, args: Input): string {
   return template.replace(/:([A-Za-z][A-Za-z0-9]*)/g, (_match, key: string) => {
     const value = args.params?.[key];
-    if (!value || value.length > 200) throw new Error(`Missing or invalid path parameter: ${key}`);
+    if (!value || value.length > 200 || value === "." || value === "..") {
+      throw new Error(`Missing or invalid path parameter: ${key}`);
+    }
     return encodeURIComponent(value);
   });
 }
@@ -28,9 +29,77 @@ function result(value: unknown, isError = false) {
   return { content: [{ type: "text" as const, text: JSON.stringify(value) }], isError };
 }
 
-function makeServer(app: FastifyInstance, principal: McpPrincipal, remoteAddress: string, scopes: Set<string>) {
+async function permitsTool(operation: Operation, args: Input, principal: McpPrincipal, all: boolean) {
+  const [name, , path] = operation;
+  if (path.startsWith("/workspaces/:id/")) {
+    const workspaceId = args.params?.id ?? "";
+    if (!principal.workspaceIds.includes(workspaceId)) return false;
+    if (name !== "consume_action_intent") return true;
+    const intent = await prisma.actionIntent.findFirst({
+      where: { id: args.params?.intentId ?? "", workspaceId, userId: principal.userId },
+      select: { id: true },
+    });
+    if (!intent) return false;
+    // Confirming an intent can also post an assistant message to a thread.
+    const threadId = (args.body as { threadId?: string } | undefined)?.threadId;
+    return threadId === undefined || Boolean(await prisma.chatThread.findFirst({
+      where: { id: threadId, workspaceId, userId: principal.userId, mcpScopeAmbiguous: false },
+      select: { id: true },
+    }));
+  }
+  switch (name) {
+    case "get_profile":
+    case "update_profile":
+      return true;
+    case "list_workspaces":
+    case "list_chat_threads":
+    case "list_incoming_invitations":
+      return true; // Workspace-derived list data is filtered before selection and aggregation.
+    case "create_workspace":
+      return all;
+    case "create_chat_thread": {
+      const workspaceId = args.workspaceId ?? "";
+      if (!principal.workspaceIds.includes(workspaceId)) return false;
+      const existing = await prisma.chatThread.findUnique({
+        where: { userId_workspaceId: { userId: principal.userId, workspaceId } },
+        select: { mcpScopeAmbiguous: true },
+      });
+      return !existing?.mcpScopeAmbiguous;
+    }
+    case "get_chat_thread":
+    case "update_chat_thread":
+    case "mark_chat_thread_read":
+    case "delete_chat_thread":
+    case "send_chat_message":
+      return Boolean(await prisma.chatThread.findFirst({
+        where: {
+          id: args.params?.tid ?? "",
+          userId: principal.userId,
+          workspaceId: { in: principal.workspaceIds },
+          mcpScopeAmbiguous: false,
+        },
+        select: { id: true },
+      }));
+    case "accept_incoming_invitation":
+      return Boolean(await prisma.invite.findFirst({
+        where: { id: args.params?.id ?? "", invitedEmail: principal.email.trim().toLowerCase(), workspaceId: { in: principal.workspaceIds } },
+        select: { id: true },
+      }));
+    default:
+      return false;
+  }
+}
+
+function makeServer(
+  app: FastifyInstance,
+  user: Pick<McpPrincipal, "userId" | "email">,
+  clientId: string,
+  remoteAddress: string,
+  scopes: Set<string>,
+) {
   const server = new McpServer({ name: "fina", version: "1.0.0" });
-  for (const [name, method, template] of OPERATIONS) {
+  for (const operation of OPERATIONS) {
+    const [name, method, template] = operation;
     server.registerTool(name, {
       title: name.replace(/_/g, " "),
       description: toolDescription(name, method, template),
@@ -41,6 +110,19 @@ function makeServer(app: FastifyInstance, principal: McpPrincipal, remoteAddress
       if (!scopes.has(method === "GET" ? "mcp:read" : "mcp:write")) return result({ error: "insufficient_scope" }, true);
       try {
         const path = pathFor(template, args);
+        const access = await loadWorkspaceAccess(user.userId, clientId);
+        if (!access || access.mode === "paused") return result({ error: "workspace_access_denied" }, true);
+        const memberships = await prisma.membership.findMany({
+          where: {
+            userId: user.userId,
+            ...(access.mode === "selected" ? { workspaceId: { in: access.workspaceIds } } : {}),
+          },
+          select: { workspaceId: true },
+        });
+        const principal = { ...user, workspaceIds: memberships.map(({ workspaceId }) => workspaceId) };
+        if (!(await permitsTool(operation, args, principal, access.mode === "all"))) {
+          return result({ error: "workspace_access_denied" }, true);
+        }
         const url = new URL(path, "http://localhost");
         for (const [key, value] of Object.entries(args.query ?? {})) url.searchParams.set(key, String(value));
         const response = await withMcpPrincipal(principal, (internalHeader) => app.inject({
@@ -81,34 +163,6 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
     if (origin && origin !== app.fina.env.WEB_APP_URL) return reply.code(403).send({ error: "invalid_origin" });
     return reply.header("allow", "POST").code(405).send({ error: "method_not_allowed" });
   });
-  app.get("/mcp/consent-info", async (req, reply) => {
-    try {
-      await requireSession(req, app);
-    } catch {
-      return reply.code(401).send({ error: "unauthenticated" });
-    }
-    const params = new URL(req.url, app.fina.env.BETTER_AUTH_URL).searchParams;
-    const signed = new Set(["sig", "ba_param", ...params.getAll("ba_param")]);
-    const query = new URLSearchParams([...params].filter(([key]) => signed.has(key))).toString();
-    const { secret } = await app.fina.auth.$context;
-    if (!(await verifyOAuthQueryParams(query, secret))) return reply.code(400).send({ error: "invalid_oauth_query" });
-    const verified = new URLSearchParams(query);
-    const clientId = verified.get("client_id");
-    if (!clientId) return reply.code(400).send({ error: "invalid_oauth_query" });
-    const headers = new Headers();
-    for (const [key, value] of Object.entries(req.headers)) if (typeof value === "string") headers.set(key, value);
-    try {
-      const client = await app.fina.auth.api.getOAuthClientPublic({ query: { client_id: clientId }, headers });
-      return reply.send({
-        clientName: client.client_name ?? null,
-        clientId,
-        redirectUri: verified.get("redirect_uri"),
-        scope: verified.get("scope"),
-      } satisfies McpConsentInfoDTO);
-    } catch {
-      return reply.code(404).send({ error: "client_not_found" });
-    }
-  });
   app.post("/mcp", async (req, reply) => {
     // Native MCP clients omit Origin. Browser callers must come from the web app.
     const origin = req.headers.origin;
@@ -124,6 +178,10 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
     });
     const protectedHandler = requireMcpAuth(app.fina.auth, async (request, claims) => {
       if (typeof claims.sub !== "string") return new Response("Invalid user", { status: 401 });
+      const clientId = claims.azp;
+      if (typeof clientId !== "string" || !clientId || claims.client_id !== clientId) {
+        return new Response("Invalid OAuth client", { status: 401 });
+      }
       const user = await prisma.user.findUnique({ where: { id: claims.sub }, select: { id: true, email: true } });
       if (!user) return new Response("Invalid user", { status: 401 });
       if (typeof claims.sid === "string") {
@@ -134,7 +192,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
         if (!session) return new Response("Expired user session", { status: 401 });
       }
       const scopes = new Set(typeof claims.scope === "string" ? claims.scope.split(" ") : []);
-      const handler = createMcpHandler(() => makeServer(app, { userId: user.id, email: user.email }, req.ip, scopes), {
+      const handler = createMcpHandler(() => makeServer(app, { userId: user.id, email: user.email }, clientId, req.ip, scopes), {
         legacy: "stateless",
       });
       try {

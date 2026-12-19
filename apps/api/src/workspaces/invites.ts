@@ -225,10 +225,12 @@ export type IncomingInviteRow = {
  *  the signup flow is recoverable. */
 export async function listIncomingInvites(
   email: string,
+  workspaceIds?: string[],
 ): Promise<IncomingInviteRow[]> {
   const rows = await prisma.invite.findMany({
     where: {
       invitedEmail: lower(email),
+      ...(workspaceIds ? { workspaceId: { in: workspaceIds } } : {}),
       status: "pending",
       expiresAt: { gt: new Date() },
     },
