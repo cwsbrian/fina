@@ -29,7 +29,7 @@ const Allocation = z.object({
   amount: z.number().min(0).max(MAX_TOTAL),
 });
 
-const SetBudgetBody = z.object({
+export const SetBudgetBody = z.object({
   totalAmount: z.number().positive().max(MAX_TOTAL),
   categoryAllocations: z.array(Allocation).optional(),
   /** Whether saving the default should also overwrite the current
@@ -38,7 +38,7 @@ const SetBudgetBody = z.object({
   scope: z.enum(["default_only", "default_and_current"]).optional(),
 });
 
-const SuggestBody = z.object({
+export const SuggestBody = z.object({
   totalAmount: z.number().positive().max(MAX_TOTAL),
 });
 

@@ -4,7 +4,7 @@
   "private": true,
   "main": "expo-router/entry",
   "dependencies": {
-    "@better-auth/expo": "^1.6.9",
+    "@better-auth/expo": "^1.7.30",
     "@expo/vector-icons": "^15.1.1",
     "@gorhom/bottom-sheet": "^5",
     "@react-native-async-storage/async-storage": "^2.2.0",
@@ -14,7 +14,7 @@
     "@react-navigation/bottom-tabs": "^7.4.0",
     "@testing-library/jest-native": "*",
     "@testing-library/react-native": "*",
-    "better-auth": "^1.6.9",
+    "better-auth": "^1.7.30",
     "expo": "^54.0.36",
     "expo-apple-authentication": "~8.0.8",
     "expo-build-properties": "~1.0.10",

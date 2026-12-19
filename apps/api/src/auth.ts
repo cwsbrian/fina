@@ -1,7 +1,11 @@
 import { betterAuth, APIError } from "better-auth";
-import { createAuthMiddleware } from "better-auth/api";
+import { createAuthMiddleware, getOAuthState } from "better-auth/api";
 import { prismaAdapter } from "better-auth/adapters/prisma";
-import { magicLink, emailOTP } from "better-auth/plugins";
+import { magicLink, emailOTP, jwt } from "better-auth/plugins";
+import { mcp } from "@better-auth/mcp";
+import { getOAuthProviderState, verifyOAuthQueryParams } from "@better-auth/oauth-provider";
+import { cimd } from "@better-auth/cimd";
+import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { expo } from "@better-auth/expo";
 import { prisma } from "./db.js";
 import type { Env } from "./env.js";
@@ -74,6 +78,7 @@ export function createAuth(env: Env) {
   return betterAuth({
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
+    disabledPaths: ["/token"],
     // Production: the deployed web origin + mobile native scheme.
     // expo() plugin below also injects "fina://" automatically, but listing
     // it here is defensive — if the plugin chain ever changes, Better Auth
@@ -129,6 +134,19 @@ export function createAuth(env: Env) {
     // the local account are verified.
     account: { accountLinking: { enabled: true } },
     plugins: [
+      jwt({ disableSettingJwtHeader: true }),
+      mcp({
+        loginPage: `${env.WEB_APP_URL}/sign-in`,
+        consentPage: `${env.WEB_APP_URL}/mcp/consent`,
+        resource: new URL("/mcp", env.BETTER_AUTH_URL).toString(),
+        resources: [{
+          identifier: new URL("/mcp", env.BETTER_AUTH_URL).toString(),
+          allowedScopes: ["mcp:read", "mcp:write"],
+        }],
+        scopes: ["openid", "profile", "offline_access", "mcp:read", "mcp:write"],
+        refreshTokenReuseInterval: 0,
+      }),
+      cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
       // Expo plugin enables mobile native scheme (e.g. `fina://`) as a
       // trusted origin and stops Better Auth from rejecting requests with
       // "missing or null origin" — React Native fetch doesn't send Origin
@@ -160,6 +178,33 @@ export function createAuth(env: Env) {
     databaseHooks: {
       user: {
         create: {
+          before: async (_user, ctx) => {
+            // Social redirects retain the provider-verified request in
+            // serverContext. Native ID-token and OTP sign-in can create a user
+            // before there is a redirect, so check their current request too.
+            const oauthQuery = (ctx?.body as { oauth_query?: unknown } | undefined)?.oauth_query;
+            if (typeof oauthQuery === "string") {
+              if (!await verifyOAuthQueryParams(oauthQuery, ctx!.context.secret)) {
+                throw new APIError("BAD_REQUEST", { code: "INVALID_OAUTH_QUERY" });
+              }
+              throw new APIError("FORBIDDEN", {
+                code: "MCP_EXISTING_ACCOUNT_REQUIRED",
+                message: "Create a Fina account before connecting an MCP client.",
+              });
+            }
+            // The provider also records a verified query in request state,
+            // which covers endpoint schemas that discard oauth_query before
+            // the database hook sees ctx.body.
+            const providerState = await getOAuthProviderState();
+            const state = providerState?.query ? null : await getOAuthState();
+            if (typeof providerState?.query === "string" ||
+              typeof state?.serverContext?.query === "string") {
+              throw new APIError("FORBIDDEN", {
+                code: "MCP_EXISTING_ACCOUNT_REQUIRED",
+                message: "Create a Fina account before connecting an MCP client.",
+              });
+            }
+          },
           after: async (user) => {
             await startTrialAndBootstrapWorkspace({ userId: user.id });
             // Google, Apple, and magic-link users are already verified when
@@ -176,6 +221,27 @@ export function createAuth(env: Env) {
       // signUp itself doesn't autoSignIn for unverified accounts because the
       // email-otp plugin owns the verify-then-session handoff.
       before: createAuthMiddleware(async (ctx) => {
+        // The only configured OAuth resource is MCP. The provider accepts an
+        // omitted resource and infers MCP, so any verified oauth_query is an
+        // MCP connection request. Ordinary signup has no OAuth query.
+        const oauthQuery = (ctx.body as { oauth_query?: unknown } | undefined)?.oauth_query;
+        const accountCreationPath = ctx.path === "/sign-up/email" ||
+          ctx.path === "/sign-in/magic-link" ||
+          ctx.path === "/email-otp/send-verification-otp";
+        if (typeof oauthQuery === "string" &&
+          (accountCreationPath || ctx.path === "/sign-in/social")) {
+          if (!await verifyOAuthQueryParams(oauthQuery, ctx.context.secret)) {
+            throw new APIError("BAD_REQUEST", { code: "INVALID_OAUTH_QUERY" });
+          }
+          if (accountCreationPath ||
+            (ctx.path === "/sign-in/social" &&
+              (ctx.body as { requestSignUp?: unknown }).requestSignUp === true)) {
+            throw new APIError("FORBIDDEN", {
+              code: "MCP_EXISTING_ACCOUNT_REQUIRED",
+              message: "Create a Fina account before connecting an MCP client.",
+            });
+          }
+        }
         if (ctx.path !== "/sign-in/email") return;
         const email = (ctx.body as { email?: unknown })?.email;
         if (typeof email !== "string") return;

@@ -3,6 +3,7 @@ import helmet from "@fastify/helmet";
 import sensible from "@fastify/sensible";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
+import formbody from "@fastify/formbody";
 import { RATE_LIMITS } from "@fina/shared";
 import { parseAdminTokenPublicKeys, type Env } from "./env.js";
 import { registerSessionDecorator, ipKey } from "./auth/session-decorator.js";
@@ -34,6 +35,7 @@ import { billingIapRoutes } from "./routes/billing-iap.js";
 import { billingWebhookRoutes } from "./routes/billing-webhook.js";
 import { billingIapWebhookRoutes } from "./routes/billing-iap-webhook.js";
 import { supportRoutes } from "./routes/support.js";
+import { mcpRoutes } from "./mcp/routes.js";
 import { createAuth, parseDevOrigins, type FinaAuth } from "./auth.js";
 
 export type AppCtx = {
@@ -68,7 +70,9 @@ function makeBetterAuthHandler(auth: FinaAuth, env: Env): RouteHandler {
     const body =
       req.method === "GET" || req.method === "HEAD"
         ? undefined
-        : typeof req.body === "string"
+        : req.headers["content-type"]?.startsWith("application/x-www-form-urlencoded")
+          ? new URLSearchParams(req.body as Record<string, string>).toString()
+          : typeof req.body === "string"
           ? req.body
           : JSON.stringify(req.body ?? {});
     const init: RequestInit =
@@ -164,6 +168,7 @@ export async function buildApp(env: Env, opts: BuildAppOpts = {}): Promise<Fasti
     frameguard: { action: "deny" },
   });
   await app.register(sensible);
+  await app.register(formbody);
 
   // ORDER MATTERS: session-decorator MUST register before rate-limit so
   // req.userId is populated when the plugin's keyGenerator runs.
@@ -212,6 +217,7 @@ export async function buildApp(env: Env, opts: BuildAppOpts = {}): Promise<Fasti
   app.all("/api/auth/sign-in/*", { config: withRateLimit("authStrict") }, betterAuthHandler);
   app.all("/api/auth/sign-up/*", { config: withRateLimit("authStrict") }, betterAuthHandler);
   app.all("/api/auth/*", { config: withRateLimit("auth") }, betterAuthHandler);
+  app.all("/.well-known/*", { config: withRateLimit("auth") }, betterAuthHandler);
 
   await app.register(healthRoutes);
   await app.register(meRoutes);
@@ -235,6 +241,7 @@ export async function buildApp(env: Env, opts: BuildAppOpts = {}): Promise<Fasti
   await app.register(chatRoutes);
   await app.register(billingRoutes);
   await app.register(supportRoutes);
+  await app.register(mcpRoutes);
   await app.register(billingIapRoutes);
   await app.register(billingWebhookRoutes);
   await app.register(billingIapWebhookRoutes);
