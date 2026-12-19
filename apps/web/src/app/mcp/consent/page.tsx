@@ -159,6 +159,9 @@ export default function McpConsentPage() {
 
               {needsWorkspaceAccess && (
                 <div className={styles.workspacePicker}>
+                  {!!info.unavailableWorkspaceCount && (
+                    <p className={styles.guidance}>Some previously approved workspaces are unavailable. This approval replaces the prior selection.</p>
+                  )}
                   <McpWorkspacePicker workspaces={info.workspaces} selection={selection}
                     onChange={setSelection} disabled={decision !== null} />
                 </div>

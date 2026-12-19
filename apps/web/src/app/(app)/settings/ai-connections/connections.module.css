@@ -10,3 +10,9 @@
 .card form {
   margin-top: var(--s-4);
 }
+
+.keyForm {
+  display: grid;
+  gap: var(--s-3);
+  margin-top: var(--s-4);
+}

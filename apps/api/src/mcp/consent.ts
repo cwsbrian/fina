@@ -3,7 +3,7 @@ import { CLIENT_PLATFORM_HEADER, MCP_WORKSPACE_SCOPES, McpConnectionAccessBody, 
 import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import { HttpError } from "../auth/context.js";
 import { prisma } from "../db.js";
-import { activeMcpConsent, memberWorkspaces, saveWorkspaceAccess, serializeAccess, validateWorkspaceChange } from "./workspace-access.js";
+import { activeMcpConsent, memberWorkspaces, saveWorkspaceAccess, serializeAccess, unavailableWorkspaceCount, validateWorkspaceSelection } from "./workspace-access.js";
 
 function requestHeaders(req: FastifyRequest) {
   const headers = new Headers();
@@ -13,7 +13,7 @@ function requestHeaders(req: FastifyRequest) {
   return headers;
 }
 
-async function requireSessionUser(app: FastifyInstance, req: FastifyRequest) {
+export async function requireSessionUser(app: FastifyInstance, req: FastifyRequest) {
   const session = await app.fina.auth.api.getSession({ headers: requestHeaders(req) });
   if (!session?.user) throw new HttpError(401, "unauthenticated");
   return session.user.id;
@@ -38,6 +38,13 @@ function requireWebOrigin(app: FastifyInstance, req: FastifyRequest) {
   }
 }
 
+export function requireSettingsOrigin(app: FastifyInstance, req: FastifyRequest) {
+  const platform = req.headers[CLIENT_PLATFORM_HEADER];
+  if (req.headers.origin !== undefined || (platform !== "ios" && platform !== "android")) {
+    requireWebOrigin(app, req);
+  }
+}
+
 // The OAuth provider still validates and completes the decision. The workspace
 // policy is saved only after it issues a callback, before the browser receives it.
 export async function prepareConsent(app: FastifyInstance, req: FastifyRequest) {
@@ -53,7 +60,7 @@ export async function prepareConsent(app: FastifyInstance, req: FastifyRequest) 
   if (!change.success || change.data.selection.mode === "paused") {
     throw new HttpError(400, "workspace_selection_required");
   }
-  await validateWorkspaceChange(userId, change.data);
+  await validateWorkspaceSelection(userId, change.data.selection);
   const current = await prisma.mcpWorkspaceAccess.findUnique({
     where: { userId_clientId: { userId, clientId } },
     select: { version: true },
@@ -90,13 +97,15 @@ export async function mcpConsentRoutes(app: FastifyInstance) {
         }),
         memberWorkspaces(userId),
       ]);
+      const availableIds = new Set(workspaces.map(({ id }) => id));
       return reply.header("cache-control", "no-store").send({
         clientName: client.client_name ?? null,
         clientId,
         redirectUri: query.get("redirect_uri"),
         scope: query.get("scope"),
         workspaces,
-        access: policy ? serializeAccess(policy, new Set(workspaces.map(({ id }) => id))) : null,
+        access: policy ? serializeAccess(policy, availableIds) : null,
+        ...unavailableWorkspaceCount(policy, availableIds),
       } satisfies McpConsentInfoDTO);
     } catch (error) {
       if (error instanceof HttpError) return reply.code(error.statusCode).send({ error: error.code });
@@ -121,6 +130,7 @@ export async function mcpConsentRoutes(app: FastifyInstance) {
           clientId,
           clientName: name,
           access: policy ? serializeAccess(policy, availableIds) : { version: null, selection: { mode: "paused" } },
+          ...unavailableWorkspaceCount(policy, availableIds),
         })),
         workspaces,
       } satisfies McpConnectionsDTO);
@@ -132,12 +142,9 @@ export async function mcpConsentRoutes(app: FastifyInstance) {
 
   app.put("/mcp/connections", async (req, reply) => {
     try {
-      const platform = req.headers[CLIENT_PLATFORM_HEADER];
       // Native apiFetch sends this header without an Origin. Browser PUTs
       // still require the web origin, even when a platform header is present.
-      if (req.headers.origin !== undefined || (platform !== "ios" && platform !== "android")) {
-        requireWebOrigin(app, req);
-      }
+      requireSettingsOrigin(app, req);
       const userId = await requireSessionUser(app, req);
       const change = McpConnectionAccessBody.safeParse(req.body);
       if (!change.success) throw new HttpError(400, "invalid_workspace_selection");

@@ -14,6 +14,7 @@ import { McpWorkspacePicker } from "../../../../components/McpWorkspacePicker";
 import { apiFetch } from "../../../../lib/api";
 import styles from "../settings.module.css";
 import connectionStyles from "./connections.module.css";
+import { ApiKeys } from "./ApiKeys";
 
 function ConnectionForm({
   client,
@@ -56,8 +57,11 @@ function ConnectionForm({
 
   return (
     <section className={`${styles.card} ${styles.cardGap} ${connectionStyles.card}`}>
-      <h2 className={styles.sectionTitle}><bdi>{client.clientName?.trim() || "Unnamed client"}</bdi></h2>
+      <h3 className={styles.sectionTitle}><bdi>{client.clientName?.trim() || "Unnamed client"}</bdi></h3>
       <p className={styles.cardText}>Client ID <bdi dir="ltr">{client.clientId}</bdi></p>
+      {!!client.unavailableWorkspaceCount && access.version === client.access.version && (
+        <p className={styles.cardText}>Some approved workspaces are unavailable. Saving a new selection removes those approvals.</p>
+      )}
       <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <McpWorkspacePicker workspaces={workspaces} selection={selection}
           onChange={(next) => { setSelection(next); setNotice(null); }} disabled={busy || notice === "conflict"} allowPause />
@@ -104,14 +108,17 @@ export default function AiConnectionsPage() {
         </p>
       ) : !data ? (
         <p role="status">Loading AI connections…</p>
-      ) : data.clients.length === 0 ? (
-        <p>You haven’t connected any AI clients yet.</p>
       ) : (
-        <div className={styles.section}>
-          {data.clients.map((client) => (
-            <ConnectionForm key={client.clientId} client={client} workspaces={data.workspaces} reload={load} />
-          ))}
-        </div>
+        <>
+          <ApiKeys workspaces={data.workspaces} />
+          <section className={styles.section} aria-labelledby="oauth-connections-title">
+            <h2 id="oauth-connections-title" className={styles.sectionTitle}>OAuth connections</h2>
+            {data.clients.length === 0 && <p>You haven’t connected any OAuth clients yet.</p>}
+            {data.clients.map((client) => (
+              <ConnectionForm key={client.clientId} client={client} workspaces={data.workspaces} reload={load} />
+            ))}
+          </section>
+        </>
       )}
     </div>
   );

@@ -58,6 +58,7 @@ export * from "./schemas/transactions.js";
 
 // HTTP client factory
 export * from "./http/api-client.js";
+export * from "./http/mcp-api-keys.js";
 
 // Logging
 export * from "./logging.js";

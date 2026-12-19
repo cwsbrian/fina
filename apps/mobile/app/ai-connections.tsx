@@ -1,20 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  findNodeHandle,
+  Alert,
   ActivityIndicator,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { randomUUID } from "expo-crypto";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import {
   isApiError,
   McpConnectionAccessBody,
+  MCP_API_KEY_DEFAULT_EXPIRATION,
+  MCP_API_KEY_EXPIRATIONS,
+  MCP_API_KEY_EXPIRATION_LABELS,
+  McpApiKeyCreateBody,
+  MCP_API_KEYS_PATH as API_KEYS_PATH,
+  mcpApiKeySaveError,
+  submitMcpApiKey,
+  McpApiKeyUpdateBody,
+  type McpApiKeyDTO,
+  type McpApiKeyExpiration,
+  type McpApiKeyPermission,
   type McpConnectedClientDTO,
   type McpConnectionsDTO,
   type McpWorkspaceChange,
@@ -126,15 +141,22 @@ function Action({
   label,
   disabled = false,
   busy = false,
+  restoreFocus = false,
   onPress,
 }: {
   label: string;
   disabled?: boolean;
   busy?: boolean;
+  restoreFocus?: boolean;
   onPress: () => void;
 }) {
+  const target = useRef<View>(null);
+  useEffect(() => {
+    if (restoreFocus) focusAccessibility(target.current);
+  }, [restoreFocus]);
   return (
     <Pressable
+      ref={target}
       accessibilityRole="button"
       accessibilityState={{ disabled, busy }}
       disabled={disabled}
@@ -147,6 +169,61 @@ function Action({
     >
       <Text style={[styles.buttonText, disabled && styles.buttonTextDisabled]}>{label}</Text>
     </Pressable>
+  );
+}
+
+function WorkspaceChoices({ mode, workspaces, selectedIds, disabled, allowPause, onModeChange, onSelectionChange }: {
+  mode: Selection["mode"];
+  workspaces: Workspaces;
+  selectedIds: string[];
+  disabled: boolean;
+  allowPause?: boolean;
+  onModeChange: (mode: Selection["mode"]) => void;
+  onSelectionChange: (ids: string[]) => void;
+}) {
+  return (
+    <>
+      <Text accessibilityRole="header" style={styles.groupLabel}>
+        Workspace access
+      </Text>
+      <View style={styles.options}>
+        {MODE_OPTIONS.filter(({ mode }) => allowPause || mode !== "paused").map((option) => (
+          <View key={option.mode}>
+            <Choice
+              label={option.label}
+              description={option.description}
+              checked={mode === option.mode}
+              disabled={disabled}
+              role="radio"
+              onPress={() => onModeChange(option.mode)}
+            />
+            {option.mode === "selected" && mode === "selected" && (
+              <View style={styles.workspaces}>
+                {workspaces.length === 0 && (
+                  <Text style={styles.detail}>You don’t have any workspaces to select.</Text>
+                )}
+                {workspaces.map(({ id, name, role }) => (
+                  <Choice
+                    key={id}
+                    label={name}
+                    description={WORKSPACE_ROLES[role]}
+                    checked={selectedIds.includes(id)}
+                    disabled={disabled}
+                    role="checkbox"
+                    onPress={() => onSelectionChange(selectedIds.includes(id)
+                      ? selectedIds.filter((selectedId) => selectedId !== id)
+                      : [...selectedIds, id])}
+                  />
+                ))}
+                {workspaces.length > 0 && selectedIds.length === 0 && (
+                  <Text style={styles.detail}>Select at least one workspace to save access.</Text>
+                )}
+              </View>
+            )}
+          </View>
+        ))}
+      </View>
+    </>
   );
 }
 
@@ -198,7 +275,7 @@ function ConnectionCard({
         method: "PUT",
         body: JSON.stringify(body),
       });
-      setClient({ ...client, access: saved });
+      setClient({ ...client, access: saved, unavailableWorkspaceCount: 0 });
       setMode(saved.selection.mode);
       if (saved.selection.mode === "selected") setSelectedIds(saved.selection.workspaceIds);
       setNotice("saved");
@@ -254,55 +331,19 @@ function ConnectionCard({
         <Text style={styles.currentAccess}>
           Current access: {accessSummary(access.selection, workspaces)}
         </Text>
+        {!!client.unavailableWorkspaceCount && (
+          <Text style={styles.detail}>Some approved workspaces are unavailable. Saving a new selection removes those approvals.</Text>
+        )}
       </View>
-      <Text accessibilityRole="header" style={styles.groupLabel}>
-        Workspace access
-      </Text>
-      <View style={styles.options}>
-        {MODE_OPTIONS.map((option) => (
-          <View key={option.mode}>
-            <Choice
-              label={option.label}
-              description={option.description}
-              checked={mode === option.mode}
-              disabled={disabled}
-              role="radio"
-              onPress={() => {
-                setMode(option.mode);
-                setNotice(null);
-              }}
-            />
-            {option.mode === "selected" && mode === "selected" && (
-              <View style={styles.workspaces}>
-                {workspaces.length === 0 && (
-                  <Text style={styles.detail}>You don’t have any workspaces to select.</Text>
-                )}
-                {workspaces.map(({ id, name, role }) => (
-                  <Choice
-                    key={id}
-                    label={name}
-                    description={WORKSPACE_ROLES[role]}
-                    checked={selectedIds.includes(id)}
-                    disabled={disabled}
-                    role="checkbox"
-                    onPress={() => {
-                      setSelectedIds((ids) =>
-                        ids.includes(id)
-                          ? ids.filter((selectedId) => selectedId !== id)
-                          : [...ids, id],
-                      );
-                      setNotice(null);
-                    }}
-                  />
-                ))}
-                {workspaces.length > 0 && selectedIds.length === 0 && (
-                  <Text style={styles.detail}>Select at least one workspace to save access.</Text>
-                )}
-              </View>
-            )}
-          </View>
-        ))}
-      </View>
+      <WorkspaceChoices
+        mode={mode}
+        workspaces={workspaces}
+        selectedIds={selectedIds}
+        disabled={disabled}
+        allowPause
+        onModeChange={(next) => { setMode(next); setNotice(null); }}
+        onSelectionChange={(next) => { setSelectedIds(next); setNotice(null); }}
+      />
       {notice && (
         <Text
           accessibilityRole={notice === "saved" ? "text" : "alert"}
@@ -328,6 +369,246 @@ function ConnectionCard({
         />
       )}
     </View>
+  );
+}
+
+function focusAccessibility(target: View | Text | null) {
+  const handle = findNodeHandle(target);
+  if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
+}
+
+function ApiKeyForm({ apiKey, workspaces, onSave, onRecovered, onCancel }: {
+  apiKey?: McpApiKeyDTO;
+  workspaces: Workspaces;
+  onSave: (key: McpApiKeyDTO, secret?: string) => void;
+  onRecovered?: (key: McpApiKeyDTO | null) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(apiKey?.name ?? "");
+  const [permission, setPermission] = useState<McpApiKeyPermission>(apiKey?.permission ?? "read");
+  const [mode, setMode] = useState(apiKey?.selection.mode ?? "selected");
+  const [selectedIds, setSelectedIds] = useState(apiKey?.selection.mode === "selected" ? apiKey.selection.workspaceIds : []);
+  const [expiration, setExpiration] = useState<McpApiKeyExpiration>(MCP_API_KEY_DEFAULT_EXPIRATION);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [replaceSelection, setReplaceSelection] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const requestId = useRef<string | null>(null);
+  const inFlight = useRef(false);
+  const selection = mode === "all" ? { mode } : { mode, workspaceIds: selectedIds };
+  const settings = { name, permission };
+  const editable = { ...settings, version: apiKey?.version, ...(replaceSelection ? { selection } : {}) };
+  const creatable = { ...settings, selection, expiration };
+  const canSave = apiKey
+    ? McpApiKeyUpdateBody.safeParse(editable).success
+    : McpApiKeyCreateBody.omit({ requestId: true }).safeParse(creatable).success;
+  const lockFields = busy || unconfirmed;
+
+  async function save() {
+    if (inFlight.current || !canSave) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      if (apiKey) {
+        const body = JSON.stringify(McpApiKeyUpdateBody.parse(editable));
+        onSave(await apiFetch<McpApiKeyDTO>(`${API_KEYS_PATH}/${apiKey.id}`, { method: "PATCH", body }));
+      } else {
+        requestId.current ??= randomUUID();
+        const body = McpApiKeyCreateBody.parse({ ...creatable, requestId: requestId.current });
+        const result = await submitMcpApiKey(apiFetch, body, unconfirmed);
+        if (!result) {
+          setUnconfirmed(true);
+          AccessibilityInfo.announceForAccessibility("Creation outcome unknown. Retry the same request.");
+        } else if ("secret" in result) {
+          onSave(result.key, result.secret);
+        } else {
+          onRecovered?.(result.key);
+        }
+      }
+    } catch (err) {
+      requestId.current = null;
+      setUnconfirmed(false);
+      setError(mcpApiKeySaveError(err));
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <Text style={styles.groupLabel}>Key name</Text>
+      <TextInput autoFocus accessibilityLabel="Key name" value={name} onChangeText={setName} maxLength={80}
+        editable={!lockFields} placeholder="Weekly spending agent" placeholderTextColor={colors.muted} style={styles.input} />
+      <Text style={styles.groupLabel}>Permission</Text>
+      <Choice role="radio" label="Read only" checked={permission === "read"} disabled={lockFields} onPress={() => setPermission("read")} />
+      <Choice role="radio" label="Read and write" checked={permission === "read_write"} disabled={lockFields} onPress={() => setPermission("read_write")} />
+      {!apiKey && <>
+        <Text style={styles.groupLabel}>Expiration</Text>
+        {MCP_API_KEY_EXPIRATIONS.map((option) => (
+          <Choice key={option} role="radio" label={MCP_API_KEY_EXPIRATION_LABELS[option]}
+            checked={expiration === option} disabled={lockFields} onPress={() => setExpiration(option)} />
+        ))}
+      </>}
+      {apiKey && <Choice role="checkbox" label="Replace workspace selection" checked={replaceSelection}
+        disabled={lockFields} onPress={() => setReplaceSelection(!replaceSelection)} />}
+      {(!apiKey || replaceSelection) && (
+        <WorkspaceChoices mode={mode} workspaces={workspaces} selectedIds={selectedIds} disabled={lockFields}
+          onModeChange={(next) => { if (next !== "paused") setMode(next); }} onSelectionChange={setSelectedIds} />
+      )}
+      {unconfirmed && <Text accessibilityRole="alert" style={styles.error}>
+        Fina couldn’t confirm whether the key was created. Retry the same request to check without creating a duplicate.
+      </Text>}
+      {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+      <Action label={busy ? "Saving…" : unconfirmed ? "Retry same request" : apiKey ? "Save changes" : "Create key"} onPress={save} disabled={busy || !canSave} />
+      <Action label="Cancel" onPress={onCancel} disabled={lockFields} />
+    </>
+  );
+}
+
+function ApiKeyCard({ apiKey, workspaces, onSave, onRevoke }: {
+  apiKey: McpApiKeyDTO;
+  workspaces: Workspaces;
+  onSave: (key: McpApiKeyDTO) => void;
+  onRevoke: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [restoreEditFocus, setRestoreEditFocus] = useState(false);
+  function closeEditor() {
+    setRestoreEditFocus(true);
+    setEditing(false);
+  }
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const expired = apiKey.expiresAt !== null && new Date(apiKey.expiresAt).getTime() <= Date.now();
+
+  async function changeAccess(revoke: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const path = `${API_KEYS_PATH}/${apiKey.id}`;
+      if (revoke) {
+        await apiFetch(path, { method: "DELETE" });
+        onRevoke();
+      } else {
+        const body = McpApiKeyUpdateBody.parse({ paused: !apiKey.paused, version: apiKey.version });
+        onSave(await apiFetch<McpApiKeyDTO>(path, { method: "PATCH", body: JSON.stringify(body) }));
+      }
+    } catch (err) {
+      setError(isApiError(err) && err.status === 409
+        ? "This key changed elsewhere. Reopen AI Connections before editing it."
+        : "Could not update this key. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <View style={styles.card}>
+      <Text accessibilityRole="header" style={styles.clientName}>{apiKey.name}</Text>
+      <Text style={styles.detail}>
+        {apiKey.permission === "read" ? "Read only" : "Read and write"} · {expired ? "Expired" : apiKey.paused ? "Paused" : "Active"}
+        {" · "}{apiKey.expiresAt ? `Expires ${new Date(apiKey.expiresAt).toLocaleDateString()}` : "No expiration"}
+      </Text>
+      <Text style={styles.detail}>{accessSummary(apiKey.selection, workspaces)}</Text>
+      {apiKey.unavailableWorkspaceCount > 0 && (
+        <Text style={styles.detail}>Some approved workspaces are unavailable. Access resumes if you rejoin them. Replacing the selection removes those approvals.</Text>
+      )}
+      {editing ? (
+        <ApiKeyForm apiKey={apiKey} workspaces={workspaces} onCancel={closeEditor}
+          onSave={(saved) => { onSave(saved); closeEditor(); }} />
+      ) : <>
+        {!expired && <>
+          <Action label="Edit key" restoreFocus={restoreEditFocus} disabled={busy} onPress={() => setEditing(true)} />
+          <Action label={apiKey.paused ? "Resume" : "Pause"} disabled={busy} onPress={() => void changeAccess(false)} />
+        </>}
+        <Action label="Revoke key" disabled={busy} onPress={() => Alert.alert(
+          "Revoke API key?",
+          "Clients using this key will lose access permanently.",
+          [{ text: "Cancel", style: "cancel" }, { text: "Revoke key", style: "destructive", onPress: () => void changeAccess(true) }],
+        )} />
+      </>}
+      {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+    </View>
+  );
+}
+
+function ApiKeys({ workspaces }: { workspaces: Workspaces }) {
+  const [keys, setKeys] = useState<McpApiKeyDTO[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const [secret, setSecret] = useState<string | null>(null);
+  const [restoreNewFocus, setRestoreNewFocus] = useState(false);
+  const [recovery, setRecovery] = useState<string | null>(null);
+  const revealHeading = useRef<Text>(null);
+  const recoveryNotice = useRef<Text>(null);
+
+  function closeCreate() {
+    setRestoreNewFocus(true);
+    setCreating(false);
+    setSecret(null);
+  }
+
+  function rememberKey(key: McpApiKeyDTO) {
+    setKeys((current) => [key, ...(current ?? []).filter((entry) => entry.id !== key.id)]);
+  }
+
+  useEffect(() => {
+    let active = true;
+    apiFetch<McpApiKeyDTO[]>(API_KEYS_PATH).then(
+      (result) => { if (active) setKeys(result); },
+      () => { if (active) setFailed(true); },
+    );
+    return () => { active = false; };
+  }, [attempt]);
+
+  return (
+    <>
+      <View style={styles.card}>
+        <Text accessibilityRole="header" style={styles.clientName}>MCP API keys</Text>
+        {failed ? (
+          <>
+            <Text accessibilityRole="alert" style={styles.error}>Could not load keys.</Text>
+            <Action label="Try again" onPress={() => { setFailed(false); setAttempt(attempt + 1); }} />
+          </>
+        ) : keys === null ? (
+          <ActivityIndicator color={colors.primary} />
+        ) : secret ? (
+          <>
+            <Text ref={revealHeading} accessible accessibilityRole="header" style={styles.groupLabel}
+              onLayout={() => focusAccessibility(revealHeading.current)}>Your new API key</Text>
+            <Text style={styles.detail}>Press and hold to copy the key. Fina only shows it once. Use it as your MCP Bearer token.</Text>
+            <Text selectable style={styles.input}>{secret}</Text>
+            <Action label="Done" onPress={closeCreate} />
+          </>
+        ) : creating ? (
+          <ApiKeyForm workspaces={workspaces} onCancel={closeCreate} onRecovered={(key) => {
+            if (key) rememberKey(key);
+            setRestoreNewFocus(false);
+            setRecovery(key
+              ? "The key was created and is listed below. Its secret couldn’t be recovered. Revoke it and create a replacement if needed."
+              : "This request already created a key that has since been revoked.");
+            setCreating(false);
+          }} onSave={(saved, newSecret) => {
+            rememberKey(saved);
+            setSecret(newSecret ?? null);
+            setCreating(false);
+          }} />
+        ) : (
+          <Action label="New API key" restoreFocus={restoreNewFocus} onPress={() => { setRecovery(null); setCreating(true); }} />
+        )}
+      </View>
+      {recovery && <Text ref={recoveryNotice} accessible style={styles.detail}
+        onLayout={() => focusAccessibility(recoveryNotice.current)}>{recovery}</Text>}
+      {keys?.map((apiKey) => (
+        <ApiKeyCard key={apiKey.id} apiKey={apiKey} workspaces={workspaces}
+          onSave={(saved) => setKeys((current) => current?.map((entry) => entry.id === saved.id ? saved : entry) ?? null)}
+          onRevoke={() => setKeys((current) => current?.filter((entry) => entry.id !== apiKey.id) ?? null)} />
+      ))}
+    </>
   );
 }
 
@@ -377,25 +658,29 @@ function ConnectionsList() {
       </View>
     );
   }
-  if (!data.clients.length) {
-    return <Text style={styles.detail}>You haven’t connected any AI clients yet.</Text>;
-  }
-  return data.clients.map((client) => (
-    <ConnectionCard
-      key={client.clientId}
-      initialClient={client}
-      initialWorkspaces={data.workspaces}
-      onRemoved={() =>
-        setData(
-          (current) =>
-            current && {
-              ...current,
-              clients: current.clients.filter(({ clientId }) => clientId !== client.clientId),
-            },
-        )
-      }
-    />
-  ));
+  return (
+    <>
+      <ApiKeys workspaces={data.workspaces} />
+      <Text accessibilityRole="header" style={styles.clientName}>OAuth connections</Text>
+      {!data.clients.length && <Text style={styles.detail}>You haven’t connected any OAuth clients yet.</Text>}
+      {data.clients.map((client) => (
+        <ConnectionCard
+          key={client.clientId}
+          initialClient={client}
+          initialWorkspaces={data.workspaces}
+          onRemoved={() =>
+            setData(
+              (current) =>
+                current && {
+                  ...current,
+                  clients: current.clients.filter(({ clientId }) => clientId !== client.clientId),
+                },
+            )
+          }
+        />
+      ))}
+    </>
+  );
 }
 
 export default function AiConnections() {
@@ -414,7 +699,7 @@ export default function AiConnections() {
         </Text>
         <View style={styles.navSpacer} />
       </View>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.intro}>
           Choose the workspaces each AI client can access. Saved changes apply to its next request.
         </Text>
@@ -449,6 +734,15 @@ const styles = StyleSheet.create({
   clientName: { ...type$.titleMd, color: colors.ink },
   detail: { ...type$.bodySm, color: colors.body },
   currentAccess: { ...type$.bodySm, color: colors.ink, marginTop: space.xxs },
+  input: {
+    ...type$.bodyMd,
+    color: colors.ink,
+    borderColor: colors.hairline,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    minHeight: 48,
+    padding: space.sm,
+  },
   groupLabel: { ...type$.captionStrong, color: colors.muted, marginTop: space.xs },
   options: { borderTopWidth: 1, borderTopColor: colors.hairlineSoft },
   choice: {

@@ -13,6 +13,7 @@ import { sendEmail } from "./email/send.js";
 import { sendWelcomeEmail } from "./email/welcome.js";
 import { logError } from "./logger.js";
 import { startTrialAndBootstrapWorkspace } from "./workspaces/bootstrap.js";
+import { constrainMuseRegistration, MCP_OAUTH_GRANTS, MCP_OAUTH_SCOPES } from "./mcp/muse-registration.js";
 
 export type FinaAuth = ReturnType<typeof createAuth>;
 
@@ -143,7 +144,11 @@ export function createAuth(env: Env) {
           identifier: new URL("/mcp", env.BETTER_AUTH_URL).toString(),
           allowedScopes: ["mcp:read", "mcp:write"],
         }],
-        scopes: ["openid", "profile", "offline_access", "mcp:read", "mcp:write"],
+        scopes: MCP_OAUTH_SCOPES,
+        grantTypes: [...MCP_OAUTH_GRANTS],
+        allowDynamicClientRegistration: true,
+        allowUnauthenticatedClientRegistration: true,
+        clientRegistrationRequirePKCE: true,
         refreshTokenReuseInterval: 0,
       }),
       cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
@@ -221,6 +226,10 @@ export function createAuth(env: Env) {
       // signUp itself doesn't autoSignIn for unverified accounts because the
       // email-otp plugin owns the verify-then-session handoff.
       before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === "/oauth2/register") {
+          constrainMuseRegistration(ctx.body, ctx.headers);
+          return;
+        }
         // The only configured OAuth resource is MCP. The provider accepts an
         // omitted resource and infers MCP, so any verified oauth_query is an
         // MCP connection request. Ordinary signup has no OAuth query.

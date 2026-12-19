@@ -80,6 +80,8 @@ model User {
   oauthaccesstokens  OauthAccessToken[]
   oauthconsents      OauthConsent[]
   mcpWorkspaceAccess McpWorkspaceAccess[]
+  mcpApiKeys          McpApiKey[]
+  mcpApiKeyCreations  McpApiKeyCreation[]
 
   // Fina relations
   memberships     Membership[]
@@ -1180,6 +1182,41 @@ model McpWorkspaceAccess {
   @@id([userId, clientId])
   @@index([clientId])
   @@map("mcp_workspace_access")
+}
+
+enum McpApiKeyPermission {
+  read
+  read_write
+}
+
+model McpApiKey {
+  id            String              @id @default(cuid())
+  userId        String
+  digest        String              @unique
+  name          String
+  permission    McpApiKeyPermission
+  allWorkspaces Boolean
+  workspaceIds  String[]            @default([])
+  paused        Boolean             @default(false)
+  expiresAt     DateTime?
+  createdAt     DateTime            @default(now())
+  version       Int                 @default(0)
+  user          User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creation      McpApiKeyCreation?
+
+  @@index([userId, createdAt])
+  @@map("mcp_api_keys")
+}
+
+model McpApiKeyCreation {
+  userId    String
+  requestId String
+  keyId     String? @unique
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  key       McpApiKey? @relation(fields: [keyId], references: [id], onDelete: SetNull)
+
+  @@id([userId, requestId])
+  @@map("mcp_api_key_creations")
 }
 
 model OauthClientAssertion {

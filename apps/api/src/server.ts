@@ -37,6 +37,7 @@ import { billingIapWebhookRoutes } from "./routes/billing-iap-webhook.js";
 import { supportRoutes } from "./routes/support.js";
 import { mcpRoutes } from "./mcp/routes.js";
 import { mcpConsentRoutes, prepareConsent } from "./mcp/consent.js";
+import { mcpApiKeyRoutes, mcpKeyFromAuthorization } from "./mcp/api-keys.js";
 import { createAuth, parseDevOrigins, type FinaAuth } from "./auth.js";
 
 export type AppCtx = {
@@ -144,6 +145,7 @@ export async function buildApp(env: Env, opts: BuildAppOpts = {}): Promise<Fasti
                 "*.body.signedAppTransaction",
                 "*.body.appAccountToken",
                 "*.body.obf",
+                "req.headers.authorization",
               ],
               censor: "[REDACTED]",
             },
@@ -180,6 +182,13 @@ export async function buildApp(env: Env, opts: BuildAppOpts = {}): Promise<Fasti
   });
   await app.register(sensible);
   await app.register(formbody);
+
+  app.addHook("onRequest", async (req, reply) => {
+    if (mcpKeyFromAuthorization(req.headers.authorization) !== undefined &&
+        req.url.split("?", 1)[0] !== "/mcp") {
+      return reply.code(401).send({ error: "unauthenticated" });
+    }
+  });
 
   // ORDER MATTERS: session-decorator MUST register before rate-limit so
   // req.userId is populated when the plugin's keyGenerator runs.
@@ -227,6 +236,7 @@ export async function buildApp(env: Env, opts: BuildAppOpts = {}): Promise<Fasti
   // 30/min/IP bucket to accommodate get-session polling.
   app.all("/api/auth/sign-in/*", { config: withRateLimit("authStrict") }, betterAuthHandler);
   app.all("/api/auth/sign-up/*", { config: withRateLimit("authStrict") }, betterAuthHandler);
+  app.post("/api/auth/oauth2/register", { config: withRateLimit("authStrict"), bodyLimit: 8192 }, betterAuthHandler);
   app.all("/api/auth/*", { config: withRateLimit("auth") }, betterAuthHandler);
   app.all("/.well-known/*", { config: withRateLimit("auth") }, betterAuthHandler);
 
@@ -254,6 +264,7 @@ export async function buildApp(env: Env, opts: BuildAppOpts = {}): Promise<Fasti
   await app.register(supportRoutes);
   await app.register(mcpRoutes);
   await app.register(mcpConsentRoutes);
+  await app.register(mcpApiKeyRoutes);
   await app.register(billingIapRoutes);
   await app.register(billingWebhookRoutes);
   await app.register(billingIapWebhookRoutes);

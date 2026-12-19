@@ -209,7 +209,7 @@ describe("MCP OAuth client", () => {
     expect(tool("create_manual_transaction").inputSchema.properties.body.required).toEqual(expect.arrayContaining(["merchantRaw", "amount"]));
     expect(tool("create_chat_thread").inputSchema.required).toEqual(expect.arrayContaining(["workspaceId", "body"]));
     expect(tool("get_profile").description).toContain("Billing and IAP data are excluded");
-    expect(tool("create_account").description).toContain("mcp:write OAuth grant");
+    expect(tool("create_account").description).toContain("mcp:write access");
     expect(tool("create_account").inputSchema.properties).not.toHaveProperty("confirm");
     const profile = await mcp("tools/call", { name: "get_profile", arguments: {} });
     expect(profile.statusCode).toBe(200);
