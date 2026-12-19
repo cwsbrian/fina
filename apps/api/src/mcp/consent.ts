@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { MCP_WORKSPACE_SCOPES, McpConnectionAccessBody, McpWorkspaceChangeBody, type McpConnectionsDTO, type McpConsentInfoDTO } from "@fina/shared";
+import { CLIENT_PLATFORM_HEADER, MCP_WORKSPACE_SCOPES, McpConnectionAccessBody, McpWorkspaceChangeBody, type McpConnectionsDTO, type McpConsentInfoDTO } from "@fina/shared";
 import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import { HttpError } from "../auth/context.js";
 import { prisma } from "../db.js";
@@ -13,7 +13,7 @@ function requestHeaders(req: FastifyRequest) {
   return headers;
 }
 
-async function requireBrowserUser(app: FastifyInstance, req: FastifyRequest) {
+async function requireSessionUser(app: FastifyInstance, req: FastifyRequest) {
   const session = await app.fina.auth.api.getSession({ headers: requestHeaders(req) });
   if (!session?.user) throw new HttpError(401, "unauthenticated");
   return session.user.id;
@@ -44,7 +44,7 @@ export async function prepareConsent(app: FastifyInstance, req: FastifyRequest) 
   const body = req.body as { accept?: unknown; oauth_query?: unknown; scope?: unknown; workspaceAccess?: unknown } | null;
   if (body?.accept !== true) return;
   requireWebOrigin(app, req);
-  const userId = await requireBrowserUser(app, req);
+  const userId = await requireSessionUser(app, req);
   if (typeof body.oauth_query !== "string") throw new HttpError(400, "invalid_oauth_query");
   const { query, clientId } = await verifiedQuery(app, body.oauth_query);
   const scopes = (typeof body.scope === "string" ? body.scope : query.get("scope"))?.split(/\s+/) ?? [];
@@ -80,7 +80,7 @@ export async function prepareConsent(app: FastifyInstance, req: FastifyRequest) 
 export async function mcpConsentRoutes(app: FastifyInstance) {
   app.get("/mcp/consent-info", async (req, reply) => {
     try {
-      const userId = await requireBrowserUser(app, req);
+      const userId = await requireSessionUser(app, req);
       const { query, clientId } = await verifiedQuery(app, new URL(req.url, app.fina.env.BETTER_AUTH_URL).search);
       const [client, policy, workspaces] = await Promise.all([
         app.fina.auth.api.getOAuthClientPublic({ query: { client_id: clientId }, headers: requestHeaders(req) })
@@ -106,7 +106,7 @@ export async function mcpConsentRoutes(app: FastifyInstance) {
 
   app.get("/mcp/connections", async (req, reply) => {
     try {
-      const userId = await requireBrowserUser(app, req);
+      const userId = await requireSessionUser(app, req);
       const [clients, workspaces] = await Promise.all([
         prisma.oauthClient.findMany({
           where: activeMcpConsent(userId),
@@ -132,8 +132,13 @@ export async function mcpConsentRoutes(app: FastifyInstance) {
 
   app.put("/mcp/connections", async (req, reply) => {
     try {
-      requireWebOrigin(app, req);
-      const userId = await requireBrowserUser(app, req);
+      const platform = req.headers[CLIENT_PLATFORM_HEADER];
+      // Native apiFetch sends this header without an Origin. Browser PUTs
+      // still require the web origin, even when a platform header is present.
+      if (req.headers.origin !== undefined || (platform !== "ios" && platform !== "android")) {
+        requireWebOrigin(app, req);
+      }
+      const userId = await requireSessionUser(app, req);
       const change = McpConnectionAccessBody.safeParse(req.body);
       if (!change.success) throw new HttpError(400, "invalid_workspace_selection");
       return await saveWorkspaceAccess(userId, change.data.clientId, change.data.access);

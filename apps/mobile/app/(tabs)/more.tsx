@@ -532,6 +532,11 @@ export default function More() {
             title="Categorization style"
             detail={modeLabel(me)}
             onPress={() => router.push("/categorization" as never)}
+          />
+          <SettingsRow
+            icon="link-outline"
+            title="AI Connections"
+            onPress={() => router.push("/ai-connections")}
             last
           />
         </Group>
@@ -782,6 +787,12 @@ function SettingsRow({
 }) {
   return (
     <Pressable
+      accessibilityRole={onPress ? "button" : undefined}
+      accessibilityLabel={
+        detail == null || typeof detail === "string"
+          ? [title, subtitle, detail].filter(Boolean).join(", ")
+          : undefined
+      }
       style={({ pressed }) => [
         styles.row,
         !last && styles.rowBorder,
