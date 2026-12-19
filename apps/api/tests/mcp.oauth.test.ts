@@ -8,7 +8,11 @@ import { signUpAndGetCookie, getOwnerWorkspaceId } from "./helpers/auth.js";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { OPERATIONS } from "../src/mcp/operations.js";
 
-const env = testEnv({ BETTER_AUTH_URL: "http://localhost:4000" });
+const env = testEnv({
+  BETTER_AUTH_URL: "http://localhost:4000",
+  GOOGLE_CLIENT_ID: "mcp-test-google-client",
+  GOOGLE_CLIENT_SECRET: "mcp-test-google-secret",
+});
 let app: FastifyInstance;
 
 beforeAll(async () => { app = await buildApp(env); await app.ready(); });
@@ -41,6 +45,75 @@ describe("MCP OAuth client", () => {
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const authorizeUrl = new URL("/api/auth/oauth2/authorize", env.BETTER_AUTH_URL);
     for (const [key, value] of Object.entries({ response_type: "code", client_id: clientId, redirect_uri: "http://127.0.0.1:9876/callback", scope: "mcp:read mcp:write", code_challenge: challenge, code_challenge_method: "S256", resource: "http://localhost:4000/mcp", state: "test-state" })) authorizeUrl.searchParams.set(key, value);
+    const login = await app.inject({ method: "GET", url: authorizeUrl.pathname + authorizeUrl.search });
+    expect(login.statusCode).toBe(302);
+    const loginUrl = new URL(login.headers.location as string);
+    expect(loginUrl.origin).toBe(env.WEB_APP_URL);
+    expect(loginUrl.pathname).toBe("/sign-in");
+    expect(loginUrl.searchParams.has("sig")).toBe(true);
+    expect(loginUrl.searchParams.has("ba_param")).toBe(true);
+    const signedQuery = loginUrl.search.slice(1);
+    const beforeCreate = app.fina.auth.options.databaseHooks?.user?.create?.before;
+    const { secret } = await app.fina.auth.$context;
+    await expect(beforeCreate?.({} as never, {
+      body: { oauth_query: signedQuery }, context: { secret },
+    } as never)).rejects.toMatchObject({
+      body: { code: "MCP_EXISTING_ACCOUNT_REQUIRED" },
+    });
+    await expect(beforeCreate?.({} as never, {
+      body: { oauth_query: "forged" }, context: { secret },
+    } as never)).rejects.toMatchObject({
+      body: { code: "INVALID_OAUTH_QUERY" },
+    });
+    const blockedSignup = await app.inject({
+      method: "POST", url: "/api/auth/sign-up/email",
+      headers: { origin: env.WEB_APP_URL, "content-type": "application/json" },
+      payload: JSON.stringify({ name: "MCP newcomer", email: `mcp-new-${Date.now()}@example.com`, password: "Password123!", oauth_query: signedQuery }),
+    });
+    expect(blockedSignup.statusCode).toBe(403);
+    expect(blockedSignup.body).toContain("MCP_EXISTING_ACCOUNT_REQUIRED");
+    const noResourceUrl = new URL(authorizeUrl);
+    noResourceUrl.searchParams.delete("resource");
+    const defaultResourceLogin = await app.inject({ method: "GET", url: noResourceUrl.pathname + noResourceUrl.search });
+    expect(defaultResourceLogin.statusCode).toBe(302);
+    const defaultResourceQuery = new URL(defaultResourceLogin.headers.location as string).search.slice(1);
+    const defaultResourceSignup = await app.inject({
+      method: "POST", url: "/api/auth/sign-up/email",
+      headers: { origin: env.WEB_APP_URL, "content-type": "application/json" },
+      payload: JSON.stringify({ name: "Default resource newcomer", email: `mcp-default-${Date.now()}@example.com`, password: "Password123!", oauth_query: defaultResourceQuery }),
+    });
+    expect(defaultResourceSignup.statusCode).toBe(403);
+    for (const [path, body] of [
+      ["/api/auth/sign-in/magic-link", { email: "new@example.com" }],
+      ["/api/auth/email-otp/send-verification-otp", { email: "new@example.com", type: "sign-in" }],
+    ] as const) {
+      const response = await app.inject({
+        method: "POST", url: path,
+        headers: { origin: env.WEB_APP_URL, "content-type": "application/json" },
+        payload: JSON.stringify({ ...body, oauth_query: signedQuery }),
+      });
+      expect(response.statusCode, path).toBe(403);
+    }
+    const blockedSocialRegistration = await app.inject({
+      method: "POST", url: "/api/auth/sign-in/social",
+      headers: { origin: env.WEB_APP_URL, "content-type": "application/json" },
+      payload: JSON.stringify({ provider: "google", requestSignUp: true, oauth_query: signedQuery }),
+    });
+    expect(blockedSocialRegistration.statusCode).toBe(403);
+    expect(blockedSocialRegistration.body).toContain("MCP_EXISTING_ACCOUNT_REQUIRED");
+    const existingSocialStart = await app.inject({
+      method: "POST", url: "/api/auth/sign-in/social",
+      headers: { origin: env.WEB_APP_URL, "content-type": "application/json" },
+      payload: JSON.stringify({ provider: "google", oauth_query: signedQuery }),
+    });
+    expect(existingSocialStart.statusCode).toBe(200);
+    expect(existingSocialStart.json().url).toContain("accounts.google.com");
+    const ordinarySocialStart = await app.inject({
+      method: "POST", url: "/api/auth/sign-in/social",
+      headers: { origin: env.WEB_APP_URL, "content-type": "application/json" },
+      payload: JSON.stringify({ provider: "google", requestSignUp: true }),
+    });
+    expect(ordinarySocialStart.statusCode).toBe(200);
     const authorization = await app.inject({ method: "GET", url: authorizeUrl.pathname + authorizeUrl.search, headers: { cookie: user.cookie } });
     expect(authorization.statusCode).toBe(302);
     const consentUrl = new URL(authorization.headers.location as string);
@@ -70,6 +143,7 @@ describe("MCP OAuth client", () => {
     const rpcLine = listing.body.split("\n").find((line) => line.startsWith("data: "));
     const rpc = JSON.parse(rpcLine ? rpcLine.slice(6) : listing.body) as { result: { tools: Array<{ name: string; description: string; inputSchema: { properties: Record<string, { properties?: Record<string, unknown>; required?: string[] }>; required?: string[] } }> } };
     const tools = rpc.result.tools;
+    expect(tools.some((tool) => /sign.?up|register|create_user/i.test(tool.name))).toBe(false);
     expect(tools.map((tool) => tool.name).sort()).toEqual(OPERATIONS.map(([name]) => name).sort());
     for (const [name, , path] of OPERATIONS) {
       const advertised = tools.find((entry) => entry.name === name)!;
@@ -135,6 +209,16 @@ describe("MCP OAuth client", () => {
       const result = await client.callTool({ name: "list_accounts", arguments: { params: { id: workspaceId } } });
       expect(result.isError).not.toBe(true);
       expect(JSON.stringify(result.content)).toContain("accounts");
+      const profileWrite = await client.callTool({ name: "update_profile", arguments: { body: { name: "MCP Profile Test" } } });
+      expect(profileWrite.isError, JSON.stringify(profileWrite.content)).not.toBe(true);
+      const profilePayload = JSON.parse((profileWrite.content[0] as { text: string }).text);
+      expect(profilePayload.status).toBe(200);
+      expect(profilePayload.data.user.name).toBe("MCP Profile Test");
+      expect(Object.keys(profilePayload.data)).toEqual(["user"]);
+      expect(profilePayload.data.user).not.toHaveProperty("subscription");
+      expect(profilePayload.data.user).not.toHaveProperty("billingRecovery");
+      expect(profilePayload.data.user).not.toHaveProperty("iapIntegrity");
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: user.userId } })).name).toBe("MCP Profile Test");
       const thread = await client.callTool({ name: "create_chat_thread", arguments: { workspaceId, body: { title: "MCP chat" } } });
       expect(thread.isError, JSON.stringify(thread.content)).not.toBe(true);
       expect(JSON.stringify(thread.content)).toContain("MCP chat");

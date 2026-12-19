@@ -2,6 +2,8 @@
 
 Fina exposes a remote MCP endpoint at `https://<api-host>/mcp`. Use the same public API host as `BETTER_AUTH_URL`. The client should connect with OAuth authorization code and PKCE; Fina prompts the user to sign in and approve read and write access. The MCP resource identifier is the endpoint URL. Authorization server and protected resource metadata are published under `/.well-known/`.
 
+MCP authorization is for existing Fina accounts only. Its signed login page offers password, Google, and Apple sign-in for existing users without a registration option; a signed `/sign-up` URL returns to sign-in. The API rejects registration requests carrying a verified MCP OAuth query, and its user-create hook blocks new users when either the current request or a social provider callback carries trusted MCP authorization context. Ordinary email, social, and invitation registration remain available without changing existing clients. Create and verify an account before starting a separate MCP connection. No MCP tool creates a Fina user account.
+
 ## Deployment
 
 1. Deploy the database migration `20261217153500_mcp_oauth` before deploying the API. It adds Better Auth's JWT key and OAuth client, resource, consent, and token tables.
@@ -17,7 +19,7 @@ Fina uses CIMD for client identity. It does not allow anonymous dynamic client r
 
 Each tool name describes one fixed Fina API operation. Its advertised input schema shows required path parameters, query filters, and JSON body fields. Supply `params` for path parameters (for example `{ "id": "workspace-id", "txId": "transaction-id" }`), `query` for URL query values, and `body` for writes. Workspace routes derive the workspace header from `params.id`; `create_chat_thread` instead requires a top-level `workspaceId` argument because its API route has no workspace ID in the URL. List workspaces first to obtain an authorized ID. The normal route validates the body and enforces membership, role, tier, and rate limits. The `mcp:write` OAuth grant authorizes a client to perform writes without a separate server-side prompt for each action; approve only a client you trust with those changes.
 
-The catalog is defined in `apps/api/src/mcp/operations.ts`, with tool descriptions and input schemas in `apps/api/src/mcp/catalog.ts`. It currently covers profile, workspaces and members, accounts, transactions, categories, budgets, analysis, recurring expenses, schedules, goals, invitations, chat, and action intents. The profile read uses `/me/profile`, a profile-only projection that neither returns billing data nor refreshes IAP state.
+The catalog is defined in `apps/api/src/mcp/operations.ts`, with tool descriptions and input schemas in `apps/api/src/mcp/catalog.ts`. It currently covers profile, workspaces and members, accounts, transactions, categories, budgets, analysis, recurring expenses, schedules, goals, invitations, chat, and action intents. Both profile tools use `/me/profile`, a profile-only response that excludes billing data and does not refresh IAP state. The profile write retains the ordinary `/me` validation and update rules.
 
 ## Deliberate exclusions
 

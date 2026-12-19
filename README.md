@@ -9,7 +9,7 @@ The root package remains marked `private` to prevent accidental npm publication.
 
 ## Dev Setup
 
-Requires Node 20.18+, pnpm 9.12+, Docker.
+Requires Node 20.19+, pnpm 9.12+, Docker.
 
 ```bash
 nvm use

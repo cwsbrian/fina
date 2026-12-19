@@ -1,7 +1,7 @@
 /** Explicitly approved end-user routes. No path or method is taken from a model. */
 export const OPERATIONS = [
   ["get_profile", "GET", "/me/profile"],
-  ["update_profile", "PATCH", "/me"],
+  ["update_profile", "PATCH", "/me/profile"],
   ["list_workspaces", "GET", "/workspaces"],
   ["create_workspace", "POST", "/workspaces"],
   ["list_workspace_members", "GET", "/workspaces/:id/members"],

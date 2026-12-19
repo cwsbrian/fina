@@ -62,7 +62,7 @@ const queries: Partial<Record<OperationName, ZodTypeAny>> = {
 
 const descriptions: Record<OperationName, string> = {
   get_profile: "Read the signed-in user's profile and notification preferences. Billing and IAP data are excluded.",
-  update_profile: "Change the signed-in user's name, time zone, morning brief, pause, notification, or categorization preferences.",
+  update_profile: "Change the signed-in user's name, time zone, morning brief, pause, notification, or categorization preferences. The response excludes billing and IAP data.",
   list_workspaces: "List workspaces the signed-in user belongs to, including each workspace ID and role.",
   create_workspace: "Create a workspace owned by the signed-in user.",
   list_workspace_members: "List members and roles in one workspace.",
