@@ -11,6 +11,9 @@ export const API_ERROR_CODES = [
 
   // Auth / session
   "unauthenticated",
+  "invalid_oauth_query",
+  "invalid_origin",
+  "client_not_found",
   "no_user",
   "admin_required",
   "missing_workspace_header",

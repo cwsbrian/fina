@@ -24,14 +24,19 @@
   },
   "dependencies": {
     "@apple/app-store-server-library": "^3.1.0",
-    "@better-auth/expo": "^1.6.9",
+    "@better-auth/cimd": "1.7.30",
+    "@better-auth/expo": "^1.7.30",
+    "@better-auth/mcp": "1.7.30",
+    "@better-auth/oauth-provider": "1.7.30",
     "@fastify/cors": "^11.2.0",
+    "@fastify/formbody": "9.0.2",
     "@fastify/helmet": "^13.0.2",
     "@fastify/rate-limit": "^10.3.0",
     "@fastify/sensible": "^6.0.1",
     "@google/genai": "^1",
+    "@modelcontextprotocol/server": "2.5.0",
     "@prisma/client": "^5.22.0",
-    "better-auth": "^1.6.9",
+    "better-auth": "^1.7.30",
     "croner": "^10.0.1",
     "expo-server-sdk": "^6.1.0",
     "fastify": "^5.0.0",
@@ -48,6 +53,7 @@
     "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
     "dotenv": "^16.4.5",
     "prisma": "^5.22.0",
     "vitest": "^2.1.5"

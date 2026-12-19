@@ -44,7 +44,7 @@ const CategoryIds = z
   .refine((ids) => ids.length <= 100)
   .optional();
 
-const PatchTxBody = z
+export const PatchTxBody = z
   .object({
     amount: z.number().optional(),
     merchantRaw: z.string().optional(),
@@ -64,7 +64,11 @@ const PatchTxBody = z
   .strict()
   .refine((body) => body.budgetImpactScope === undefined || body.budgetImpact !== undefined);
 
-const QuerySchema = z.object({
+export { ManualTransactionBody as ManualTxBody };
+
+export const CategorizeTransactionBody = z.object({ categoryName: z.string().trim().min(1).max(80) });
+
+export const TransactionsQuerySchema = z.object({
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   accountId: z.string().optional(),
@@ -128,7 +132,7 @@ function removeTxErrorStatus(code: RemoveTxError["code"]): number {
 export async function transactionsRoutes(app: FastifyInstance): Promise<void> {
   app.get("/workspaces/:id/transactions", async (req, reply) => {
     const params = req.params as { id: string };
-    const parsed = QuerySchema.safeParse(req.query);
+    const parsed = TransactionsQuerySchema.safeParse(req.query);
     if (!parsed.success) return reply.code(400).send({ error: "invalid_query" });
     const q = parsed.data;
     try {
@@ -369,11 +373,9 @@ export async function transactionsRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  const CategorizeBody = z.object({ categoryName: z.string().trim().min(1).max(80) });
-
   app.post("/workspaces/:id/transactions/:txId/categorize", async (req, reply) => {
     const params = req.params as { id: string; txId: string };
-    const parsed = CategorizeBody.safeParse(req.body);
+    const parsed = CategorizeTransactionBody.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid_body" });
     try {
       const ctx = await requireWorkspaceContext(req, app, { requiredRole: "editor" });

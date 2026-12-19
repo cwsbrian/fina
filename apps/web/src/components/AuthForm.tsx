@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import React, { FormEvent, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   MIN_PASSWORD_LENGTH,
@@ -9,6 +9,7 @@ import {
   type InvitePreview as InvitePreviewDTO,
 } from "@fina/shared";
 import { signIn, signUp } from "../auth/client";
+import { isMcpAuthorizationLogin } from "../auth/mcp-login";
 import { apiFetch } from "../lib/api";
 import { env } from "../env";
 import { AuthTopBar } from "./AuthTopBar";
@@ -23,6 +24,8 @@ type Mode = "signIn" | "signUp";
 export function AuthForm({ mode }: { mode: Mode }) {
   const router = useRouter();
   const search = useSearchParams();
+  const mcpLogin =
+    mode === "signIn" && search !== null && isMcpAuthorizationLogin(search);
   const fromParam = search?.get("from") ?? "";
   const safeFrom =
     fromParam.startsWith("/") && !fromParam.startsWith("//") ? fromParam : null;
@@ -143,6 +146,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
           throw new Error(r.error.message ?? "Sign in failed");
         }
       }
+      if (search?.get("sig")) return; // OAuth client plugin continues the signed request.
       router.replace(safeFrom ?? "/home");
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : "Auth failed");
@@ -314,7 +318,6 @@ export function AuthForm({ mode }: { mode: Mode }) {
           </form>
 
           <div className={styles.divider}>or</div>
-
           <div className={styles.socialStack}>
             <SocialButton provider="google" label="Continue with Google" onClick={() => social("google")} />
             <SocialButton provider="apple" label="Continue with Apple" onClick={() => social("apple")} />
@@ -334,7 +337,13 @@ export function AuthForm({ mode }: { mode: Mode }) {
             </p>
           )}
 
-          <div className={styles.foot}>
+          {mcpLogin && (
+            <p className={styles.legal}>
+              Connect with an existing Fina account. New accounts cannot be
+              created during this connection.
+            </p>
+          )}
+          {!mcpLogin && <div className={styles.foot}>
             {mode === "signUp" ? (
               <>
                 Already have an account?{" "}
@@ -358,7 +367,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
                 </button>
               </>
             )}
-          </div>
+          </div>}
         </div>
       </div>
     </div>

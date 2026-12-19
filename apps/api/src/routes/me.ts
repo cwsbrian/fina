@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { $Enums, Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { HttpError, requireSession } from "../auth/context.js";
@@ -110,7 +110,44 @@ function toMeDTO(
   };
 }
 
+const profileSelect = {
+  id: true, email: true, name: true, role: true, tz: true, locale: true,
+  morningTime: true, morningBriefFrequency: true, snoozeUntil: true,
+  pauseEnabled: true, notificationPrefs: true, categorizationMode: true,
+} as const;
+
+function toProfileDTO(user: Prisma.UserGetPayload<{ select: typeof profileSelect }>) {
+  return {
+    user: {
+      id: user.id, email: user.email, name: user.name, role: user.role,
+      tz: user.tz, locale: user.locale, morningTime: user.morningTime,
+      morningBriefFrequency: resolveMorningBriefFrequency(user.morningBriefFrequency),
+      snoozeUntil: user.snoozeUntil?.toISOString().slice(0, 10) ?? null,
+      pauseEnabled: user.pauseEnabled,
+      notificationPrefs: resolveNotificationPrefs(user.notificationPrefs),
+      categorizationMode: user.categorizationMode,
+    },
+  };
+}
+
 export async function meRoutes(app: FastifyInstance): Promise<void> {
+  // Safe profile projection for MCP. /me also refreshes IAP state and returns
+  // subscription and billing recovery data, which are outside the MCP scope.
+  app.get("/me/profile", async (req, reply) => {
+    try {
+      const session = await requireSession(req, app);
+      const user = await prisma.user.findUnique({
+        where: { id: session.userId },
+        select: profileSelect,
+      });
+      if (!user) return reply.code(404).send({ error: "no_user" });
+      return toProfileDTO(user);
+    } catch (e) {
+      if (e instanceof HttpError) return reply.code(e.statusCode).send({ error: e.code });
+      throw e;
+    }
+  });
+
   app.get("/me", async (req, reply) => {
     try {
       const session = await requireSession(req, app);
@@ -236,7 +273,7 @@ export async function meRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.patch("/me", async (req, reply) => {
+  const patchMe = (profileOnly: boolean) => async (req: FastifyRequest, reply: FastifyReply) => {
     try {
       const session = await requireSession(req, app);
       const parsed = PatchMeBody.safeParse(req.body);
@@ -294,6 +331,7 @@ export async function meRoutes(app: FastifyInstance): Promise<void> {
         where: { id: session.userId },
         data,
       });
+      if (profileOnly) return toProfileDTO(updated);
       const nativeIapClient = readNativeIapClient(req);
       const iapDevice = await touchNativeIapDevice(session.userId, nativeIapClient);
       const activeSubs = await prisma.subscription.findMany({
@@ -309,5 +347,7 @@ export async function meRoutes(app: FastifyInstance): Promise<void> {
       if (e instanceof HttpError) return reply.code(e.statusCode).send({ error: e.code });
       throw e;
     }
-  });
+  };
+  app.patch("/me", patchMe(false));
+  app.patch("/me/profile", patchMe(true));
 }
