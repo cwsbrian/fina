@@ -88,10 +88,16 @@ describe("PATCH /workspaces/:id/currency", () => {
     expect(res.json()).toEqual({ error: "insufficient_role" });
   });
 
-  it("200 relabels existing bank accounts", async () => {
+  it("200 relabels manual accounts and keeps the currency of archived bank balances", async () => {
     const { cookie, wsId } = await setupOwner("pc5@t.co");
     await prisma.bankAccount.create({
       data: { workspaceId: wsId, name: "Acct", type: "depository", currency: "CAD" },
+    });
+    const bank = await prisma.bankAccount.create({
+      data: {
+        workspaceId: wsId, name: "Bank", type: "depository", currency: "CAD",
+        plaidAccountId: "archived-plaid", archivedAt: new Date(), balanceCurrent: "50.12",
+      },
     });
     const res = await app.inject({
       method: "PATCH",
@@ -101,7 +107,8 @@ describe("PATCH /workspaces/:id/currency", () => {
     });
     expect(res.statusCode).toBe(200);
     const accounts = await prisma.bankAccount.findMany({ where: { workspaceId: wsId } });
-    expect(accounts.every((account) => account.currency === "USD")).toBe(true);
+    expect(accounts.find((account) => account.id === bank.id)?.currency).toBe("CAD");
+    expect(accounts.find((account) => account.name === "Acct")?.currency).toBe("USD");
   });
 
   it("200 keeps existing transaction numbers unchanged while relabeling", async () => {

@@ -17,9 +17,17 @@ import { getActiveWorkspaceId } from "../src/workspace/active";
 import { colors, space, type as type$ } from "../src/design/tokens";
 import { HeaderIconButton } from "../src/design/HeaderIconButton";
 import { ConnectBankButton } from "../src/plaid/ConnectBankButton";
-import type { PlaidItemDTO } from "@fina/shared";
+import {
+  accountBalanceDetails,
+  formatAccountBalance,
+  isLinkedBankAccount,
+  type BankAccountDTO,
+  type PlaidItemDTO,
+  type PlaidSyncDTO,
+} from "@fina/shared";
 
 export default function BanksScreen() {
+  const [accounts, setAccounts] = useState<BankAccountDTO[]>([]);
   const [items, setItems] = useState<PlaidItemDTO[] | null>(null);
   const [reconnectRequired, setReconnectRequired] = useState(false);
   const [canConnectBank, setCanConnectBank] = useState(false);
@@ -31,13 +39,15 @@ export default function BanksScreen() {
       const wsId =
         (await getActiveWorkspaceId()) ?? (await bootstrapActiveWorkspace());
       if (!wsId) throw new Error("no_workspace");
-      const data = await apiFetch<{
-        plaidItems: PlaidItemDTO[];
-        reconnectRequired: boolean;
-        canConnectBank: boolean;
-      }>(
-        `/workspaces/${wsId}/plaid-items`,
-      );
+      const [data, accountData] = await Promise.all([
+        apiFetch<{
+          plaidItems: PlaidItemDTO[];
+          reconnectRequired: boolean;
+          canConnectBank: boolean;
+        }>(`/workspaces/${wsId}/plaid-items`),
+        apiFetch<{ accounts: BankAccountDTO[] }>(`/workspaces/${wsId}/accounts?includeArchived=true`),
+      ]);
+      setAccounts(accountData.accounts.filter(isLinkedBankAccount));
       setItems(data.plaidItems);
       setReconnectRequired(data.reconnectRequired);
       setCanConnectBank(data.canConnectBank);
@@ -63,10 +73,17 @@ export default function BanksScreen() {
     try {
       const wsId = await getActiveWorkspaceId();
       if (!wsId) throw new Error("no_workspace");
-      await apiFetch(`/workspaces/${wsId}/plaid-items/${itemId}/sync`, {
+      const sync = await apiFetch<PlaidSyncDTO>(`/workspaces/${wsId}/plaid-items/${itemId}/sync`, {
         method: "POST",
       });
       await load();
+      if (sync.balanceRefresh) {
+        Alert.alert("Transactions synced", sync.balanceRefresh === "relink_required"
+          ? "Your bank needs you to log in again to update balances."
+          : "Cached balances could not be updated. Try syncing again.");
+      } else if (sync.skipped) {
+        Alert.alert("Another sync is running", "Try again in a moment.");
+      }
     } catch (e) {
       Alert.alert(
         "Sync failed",
@@ -151,35 +168,7 @@ export default function BanksScreen() {
         </View>
       )}
 
-      {items && items.length === 0 && (
-        <View style={styles.fallback}>
-          <View style={styles.iconWrap}>
-            <Ionicons name="card-outline" size={32} color={colors.muted} />
-          </View>
-          <Text style={styles.emptyTitle}>
-            {reconnectRequired ? "Reconnect your bank" : "No banks connected"}
-          </Text>
-          <Text style={styles.emptyBody}>
-            {reconnectRequired
-              ? canConnectBank
-                ? "Your previous connection ended after a plan change. Link it again to resume automatic imports."
-                : "Your plan no longer includes automatic bank imports. Upgrade to reconnect your bank."
-              : "Securely link your bank via Plaid so Fina can import transactions automatically."}
-          </Text>
-          {reconnectRequired && !canConnectBank ? (
-            <Pressable style={styles.cta} onPress={() => router.push("/plan" as never)}>
-              <Text style={styles.ctaText}>View plans</Text>
-            </Pressable>
-          ) : (
-            <ConnectBankButton
-              onConnected={load}
-              {...(reconnectRequired ? { label: "Reconnect bank" } : {})}
-            />
-          )}
-        </View>
-      )}
-
-      {items && items.length > 0 && (
+      {items && !err && (
         <FlatList
           data={items}
           keyExtractor={(i) => i.id}
@@ -190,6 +179,33 @@ export default function BanksScreen() {
               onRefresh={onRefresh}
               tintColor={colors.primary}
             />
+          }
+          ListEmptyComponent={
+            <View style={styles.fallback}>
+              <View style={styles.iconWrap}>
+                <Ionicons name="card-outline" size={32} color={colors.muted} />
+              </View>
+              <Text style={styles.emptyTitle}>
+                {reconnectRequired ? "Reconnect your bank" : "No banks connected"}
+              </Text>
+              <Text style={styles.emptyBody}>
+                {reconnectRequired
+                  ? canConnectBank
+                    ? "Your previous connection ended after a plan change. Link it again to resume automatic imports."
+                    : "Your plan no longer includes automatic bank imports. Upgrade to reconnect your bank."
+                  : "Securely link your bank via Plaid so Fina can import transactions automatically."}
+              </Text>
+              {reconnectRequired && !canConnectBank ? (
+                <Pressable style={styles.cta} onPress={() => router.push("/plan" as never)}>
+                  <Text style={styles.ctaText}>View plans</Text>
+                </Pressable>
+              ) : (
+                <ConnectBankButton
+                  onConnected={load}
+                  {...(reconnectRequired ? { label: "Reconnect bank" } : {})}
+                />
+              )}
+            </View>
           }
           renderItem={({ item }) => (
             <View
@@ -208,7 +224,7 @@ export default function BanksScreen() {
                 <Text style={styles.rowMeta}>
                   {item.accountCount} account{item.accountCount === 1 ? "" : "s"}
                   {item.lastSyncAt
-                    ? ` · synced ${new Date(item.lastSyncAt).toLocaleDateString()}`
+                    ? ` · transactions synced ${new Date(item.lastSyncAt).toLocaleDateString()}`
                     : ""}
                   {item.status === "disconnected"
                     ? " · disconnected"
@@ -244,7 +260,7 @@ export default function BanksScreen() {
           )}
           ItemSeparatorComponent={() => <View style={styles.sep} />}
           ListHeaderComponent={
-            reconnectRequired || graceEndsAt ? (
+            items.length > 0 && (reconnectRequired || graceEndsAt) ? (
               <>
                 {reconnectRequired && (
                   <View style={styles.graceBanner}>
@@ -289,11 +305,39 @@ export default function BanksScreen() {
             ) : null
           }
           ListFooterComponent={
-            canConnectBank && !reconnectRequired ? (
-              <View style={{ padding: space.lg }}>
-                <ConnectBankButton onConnected={load} label="Connect another bank" />
-              </View>
-            ) : null
+            <>
+              {items.length > 0 && canConnectBank && !reconnectRequired && (
+                <View style={{ padding: space.lg }}>
+                  <ConnectBankButton onConnected={load} label="Connect another bank" />
+                </View>
+              )}
+              {accounts.length > 0 && (
+                <View>
+                  <Text style={styles.accountsTitle}>Bank accounts</Text>
+                  {accounts.map((account) => (
+                    <View key={account.id} style={styles.row}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.rowTitle}>{account.name}</Text>
+                        <Text style={styles.rowMeta}>
+                          Current {formatAccountBalance(account.balanceCurrent, account.currency)}
+                        </Text>
+                        {account.balanceAvailable != null && (
+                          <Text style={styles.rowMeta}>
+                            Available {formatAccountBalance(account.balanceAvailable, account.currency)}
+                          </Text>
+                        )}
+                        {account.balanceLimit != null && (
+                          <Text style={styles.rowMeta}>
+                            Limit {formatAccountBalance(account.balanceLimit, account.currency)}
+                          </Text>
+                        )}
+                        <Text style={styles.rowMeta}>{accountBalanceDetails(account)}</Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </>
           }
         />
       )}
@@ -357,6 +401,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  accountsTitle: { ...type$.titleSm, color: colors.ink, paddingHorizontal: space.lg, paddingTop: space.lg },
   rowTitle: { ...type$.titleSm, color: colors.ink },
   rowMeta: { ...type$.bodySm, color: colors.muted, marginTop: 2 },
   rowAction: {

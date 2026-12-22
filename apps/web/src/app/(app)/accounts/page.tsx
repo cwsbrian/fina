@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { BankAccountDTO } from "@fina/shared";
+import { accountBalanceDetails, formatAccountBalance, isLinkedBankAccount, type BankAccountDTO } from "@fina/shared";
 import { apiFetch, useActiveWorkspaceId } from "../../../lib/api";
 import styles from "../finance.module.css";
 
@@ -167,11 +167,24 @@ export default function AccountsPage() {
                     <strong>{account.name}</strong>
                     <div className={`${styles.muted} ${styles.cellCap}`}>
                       {account.type} · {account.currency}
-                      {account.archivedAt ? " · Archived" : ""}
-                      {account.plaidAccountId ? " · Connected bank" : " · Manual"}
+                      {isLinkedBankAccount(account) ? "" : " · Manual"}
                     </div>
+                    {isLinkedBankAccount(account) && (
+                      <div>
+                        Current {formatAccountBalance(account.balanceCurrent, account.currency)}
+                        {account.balanceAvailable != null && (
+                          <> · Available {formatAccountBalance(account.balanceAvailable, account.currency)}</>
+                        )}
+                        {account.balanceLimit != null && (
+                          <> · Limit {formatAccountBalance(account.balanceLimit, account.currency)}</>
+                        )}
+                      </div>
+                    )}
+                    {(isLinkedBankAccount(account) || account.archivedAt || account.status !== "active") && (
+                      <div className={styles.muted}>{accountBalanceDetails(account)}</div>
+                    )}
                   </div>
-                  {!account.plaidAccountId && (
+                  {!isLinkedBankAccount(account) && (
                     <div className={styles.actions}>
                       <button
                         className={`${styles.buttonSecondary} ${styles.buttonSmall}`}

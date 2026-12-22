@@ -36,6 +36,18 @@ describe("changeWorkspaceCurrencyAndAddManualTransaction chat tool", () => {
   });
 
   it("changes the workspace currency and records the transaction atomically", async () => {
+    const item = await prisma.plaidItem.create({
+      data: {
+        workspaceId, itemId: "currency-test-item", institutionId: "synthetic", institutionName: "Synthetic Bank",
+        accessTokenCiphertext: Buffer.alloc(0), accessTokenIv: Buffer.alloc(0),
+      },
+    });
+    const bank = await prisma.bankAccount.create({
+      data: {
+        workspaceId, name: "Bank", type: "depository", currency: "CAD",
+        plaidItemId: item.id, plaidAccountId: "currency-test-account", balanceCurrent: "50.12",
+      },
+    });
     const result = await changeWorkspaceCurrencyAndAddManualTransaction.run(ctx, {
       merchant: "Antonino",
       amount: 4.5,
@@ -56,7 +68,8 @@ describe("changeWorkspaceCurrencyAndAddManualTransaction chat tool", () => {
       "EUR",
     );
     const accounts = await prisma.bankAccount.findMany({ where: { workspaceId } });
-    expect(accounts.every((account) => account.currency === "EUR")).toBe(true);
+    expect(accounts.find((account) => account.id === bank.id)?.currency).toBe("CAD");
+    expect(accounts.find((account) => account.name === "Cash")?.currency).toBe("EUR");
     expect(await prisma.transaction.count({ where: { workspaceId } })).toBe(1);
   });
 

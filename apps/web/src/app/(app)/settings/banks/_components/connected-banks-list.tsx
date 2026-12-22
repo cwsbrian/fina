@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { PlaidItemDTO, PlaidItemStatus } from "@fina/shared";
+import type { PlaidItemDTO, PlaidItemStatus, PlaidSyncDTO } from "@fina/shared";
 import { apiFetch } from "../../../../../lib/api";
 import { WebIcon } from "../../../../../components/WebIcon";
 import styles from "../../settings.module.css";
@@ -32,17 +32,17 @@ function statusPill(status: PlaidItemStatus): {
 }
 
 function lastSyncLabel(d: string | Date | null): string {
-  if (!d) return "Never synced";
+  if (!d) return "Transactions never synced";
   const t = typeof d === "string" ? new Date(d) : d;
   const diffMs = Date.now() - t.getTime();
   const mins = Math.round(diffMs / 60_000);
   if (mins < 1) return "Synced just now";
-  if (mins < 60) return `Synced ${mins}m ago`;
+  if (mins < 60) return `Transactions synced ${mins}m ago`;
   const hrs = Math.round(mins / 60);
-  if (hrs < 24) return `Synced ${hrs}h ago`;
+  if (hrs < 24) return `Transactions synced ${hrs}h ago`;
   const days = Math.round(hrs / 24);
-  if (days < 30) return `Synced ${days}d ago`;
-  return `Synced ${t.toLocaleDateString()}`;
+  if (days < 30) return `Transactions synced ${days}d ago`;
+  return `Transactions synced ${t.toLocaleDateString()}`;
 }
 
 export function ConnectedBanksList({
@@ -65,12 +65,7 @@ export function ConnectedBanksList({
     setBusyId(itemId);
     setMsg(null);
     try {
-      const r = await apiFetch<{
-        added?: number;
-        modified?: number;
-        removed?: number;
-        skipped?: string;
-      }>(`/workspaces/${workspaceId}/plaid-items/${itemId}/sync`, {
+      const r = await apiFetch<PlaidSyncDTO>(`/workspaces/${workspaceId}/plaid-items/${itemId}/sync`, {
         method: "POST",
       });
       if (r.skipped === "lock_held") {
@@ -84,6 +79,13 @@ export function ConnectedBanksList({
             partial > 0
               ? `Another refresh is running. Got +${r.added ?? 0} / ~${r.modified ?? 0} / -${r.removed ?? 0} before yielding. Try again in a moment.`
               : "Another refresh is already running. Try again in a moment.",
+        });
+      } else if (r.balanceRefresh) {
+        setMsg({
+          kind: "err",
+          text: r.balanceRefresh === "relink_required"
+            ? "Transactions synced. Log in to your bank again to update balances."
+            : "Transactions synced. Cached balances could not be updated. Try syncing again.",
         });
       } else {
         setMsg({

@@ -109,6 +109,37 @@ describe("listAccounts chat tool", () => {
     expect(r.block.total_balance).toBe("2000.50");
   });
 
+  it("subtracts credit and loan balances, including credits owed back to the user", async () => {
+    await prisma.bankAccount.createMany({ data: [
+      { workspaceId: wsId, name: "Chequing", type: "depository", balanceCurrent: "100.12" },
+      { workspaceId: wsId, name: "Credit card", type: "credit", balanceCurrent: "25.01" },
+      { workspaceId: wsId, name: "Refunded card", type: "credit", balanceCurrent: "-5.00" },
+      { workspaceId: wsId, name: "Loan", type: "loan", balanceCurrent: "10.01" },
+      { workspaceId: wsId, name: "Archived", type: "depository", balanceCurrent: "500", archivedAt: new Date() },
+    ] });
+    const result = await listAccounts.run(ctx, { include_archived: true });
+    expect(result.block).toMatchObject({
+      type: "accounts_list", assets: "100.12", liabilities: "30.02", total_balance: "70.10",
+    });
+  });
+
+  it("does not use zero for missing current balances or include disconnected caches in a total", async () => {
+    const account = await prisma.bankAccount.create({
+      data: { workspaceId: wsId, name: "Checking", type: "depository", balanceAvailable: "10.00" },
+    });
+    const checkTotal = async () => {
+      const result = await listAccounts.run(ctx, {});
+      expect(result.block).toMatchObject({ footer: "Net balance unavailable while account balances are incomplete." });
+      expect(result.block).not.toHaveProperty("total_balance");
+      return result;
+    };
+    await checkTotal();
+    await prisma.bankAccount.update({
+      where: { id: account.id }, data: { balanceCurrent: "10", plaidAccountId: "archived-provider-id" },
+    });
+    expect((await checkTotal()).accounts[0]?.plaidItemStatus).toBe("disconnected");
+  });
+
   it("omits total_balance when currencies differ", async () => {
     await prisma.bankAccount.create({
       data: { workspaceId: wsId, name: "CAD", type: "depository", currency: "CAD", balanceCurrent: "10.00" },

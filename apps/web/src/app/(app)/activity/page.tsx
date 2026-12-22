@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AMOUNT_RE,
   ManualTransactionBody,
+  isLinkedBankAccount,
   type BankAccountDTO,
   type CategoryDTO,
   type TransactionDTO,
@@ -185,7 +186,7 @@ export default function ActivityPage() {
   const manualAccounts = useMemo(
     () =>
       accounts.filter(
-        (account) => !account.plaidAccountId && !account.plaidItemId && !account.archivedAt,
+        (account) => !isLinkedBankAccount(account) && !account.archivedAt,
       ),
     [accounts],
   );

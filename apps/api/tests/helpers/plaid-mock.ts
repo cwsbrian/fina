@@ -40,6 +40,8 @@ export const plaidMock = {
   itemRemove: [] as AnyResponse[],
   webhookVerificationKeyGet: [] as AnyResponse[],
   itemWebhookUpdate: [] as AnyResponse[],
+  accountsGetCalls: [] as unknown[],
+  paidCalls: [] as string[],
   linkTokenCreateCalls: [] as unknown[][],
   linkTokenGetCalls: [] as unknown[][],
 };
@@ -49,6 +51,8 @@ export function resetPlaidMock(): void {
   for (const k of queueKeys) {
     plaidMock[k].length = 0;
   }
+  plaidMock.accountsGetCalls.length = 0;
+  plaidMock.paidCalls.length = 0;
   plaidMock.linkTokenCreateCalls.length = 0;
   plaidMock.linkTokenGetCalls.length = 0;
 }
@@ -100,7 +104,22 @@ export function plaidMockFactory() {
         return callOrThrow("linkTokenGet");
       }
       async itemPublicTokenExchange() { return callOrThrow("itemPublicTokenExchange"); }
-      async accountsGet() { return callOrThrow("accountsGet"); }
+      async accountsGet(args: unknown) {
+        plaidMock.accountsGetCalls.push(args);
+        return callOrThrow("accountsGet");
+      }
+      async accountsBalanceGet() {
+        plaidMock.paidCalls.push("/accounts/balance/get");
+        throw new Error("Paid Plaid endpoint called");
+      }
+      async signalEvaluate() {
+        plaidMock.paidCalls.push("/signal/evaluate");
+        throw new Error("Paid Plaid endpoint called");
+      }
+      async transactionsRefresh() {
+        plaidMock.paidCalls.push("/transactions/refresh");
+        throw new Error("Paid Plaid endpoint called");
+      }
       async transactionsSync() { return callOrThrow("transactionsSync"); }
       async itemRemove() { return callOrThrow("itemRemove"); }
       async webhookVerificationKeyGet() { return callOrThrow("webhookVerificationKeyGet"); }
