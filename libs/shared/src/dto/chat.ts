@@ -1,3 +1,4 @@
+import type { BankAccountDTO } from "./accounts.js";
 import type { ChatMessageRole, Cadence, ScheduledSpendStatus, RiskTier } from "../enums.js";
 import type { PlaidItemStatus } from "./plaid.js";
 
@@ -271,13 +272,13 @@ export type PresentationBlock =
       footer?: string;
     }
   | {
-      /** Read-only bank accounts card. Used by listAccounts. `status`
-       *  is the Plaid connection status (null for manual/CSV accounts).
-       *  `total_balance` is present ONLY when every row shares one
-       *  currency. */
+      /** Read-only bank accounts card. The net balance uses complete active
+       *  accounts in a single currency. Older cards may only have a total. */
       type: "accounts_list";
       title: string;
       total_balance?: string;
+      assets?: string;
+      liabilities?: string;
       currency?: string;
       rows: Array<{
         id: string;
@@ -285,6 +286,12 @@ export type PresentationBlock =
         balance?: string | null;
         institution?: string | null;
         status?: PlaidItemStatus | null;
+        currency?: string;
+        accountStatus?: BankAccountDTO["status"];
+        balanceSource?: BankAccountDTO["balanceSource"];
+        lastBalanceSyncAt?: string | null;
+        archivedAt?: string | null;
+        isLiability?: boolean;
       }>;
       footer?: string;
     }

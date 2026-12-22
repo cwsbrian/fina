@@ -16,3 +16,12 @@ export type PlaidItemDTO = {
   connectedByUserId: string | null;
   connectedByName: string | null;
 };
+
+/** Response from manual Item sync. Balance refresh can fail after transactions commit. */
+export type PlaidSyncDTO = {
+  added: number;
+  modified: number;
+  removed: number;
+  skipped?: "lock_held";
+  balanceRefresh?: "failed" | "relink_required";
+};

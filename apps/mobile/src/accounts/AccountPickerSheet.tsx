@@ -18,7 +18,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 // Same pastel pair as the category picker's swipe action.
 const SWIPE_DELETE_FG = "#b54550";
-import type { BankAccountDTO } from "@fina/shared";
+import { isLinkedBankAccount, type BankAccountDTO } from "@fina/shared";
 import { apiFetch, bootstrapActiveWorkspace } from "../api/client";
 import { getActiveWorkspaceId } from "../workspace/active";
 import { colors, space, type as type$ } from "../design/tokens";
@@ -68,7 +68,7 @@ export function AccountPickerSheet({
       // PATCH accountId.
       setAccts(
         data.accounts
-          .filter((a) => a.plaidAccountId === null && a.status === "active")
+          .filter((a) => !isLinkedBankAccount(a) && a.status === "active")
           .sort((a, b) => a.name.localeCompare(b.name)),
       );
       setErr(null);

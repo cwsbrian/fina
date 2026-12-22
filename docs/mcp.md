@@ -39,6 +39,8 @@ Each tool name describes one fixed Fina API operation. Its advertised input sche
 
 The catalog is defined in `apps/api/src/mcp/operations.ts`, with tool descriptions and input schemas in `apps/api/src/mcp/catalog.ts`. It currently covers profile, workspaces and members, accounts, transactions, categories, budgets, analysis, recurring expenses, schedules, goals, invitations, chat, and action intents. Both profile tools use `/me/profile`, a profile-only response that excludes billing data and does not refresh IAP state. The profile write retains the ordinary `/me` validation and update rules.
 
+In `list_accounts`, `balanceSource: "plaid_cached"` identifies a cached Plaid balance. `lastBalanceSyncAt` is when Fina fetched and saved the cache. `plaidItemLastSyncAt` records transaction sync, and `plaidItemStatus` indicates the connection state. Use `id` to reference the account and `isPlaidLinked` to check its origin. The deprecated `plaidAccountId` key preserves the old null check and contains a Fina-local account ID for linked accounts.
+
 ## Deliberate exclusions
 
 The following routes are intentionally outside the MCP tool catalog:

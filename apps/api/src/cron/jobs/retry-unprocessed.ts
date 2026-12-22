@@ -55,9 +55,8 @@ export async function runRetryUnprocessed(env: Env): Promise<void> {
     // dispatchWebhookSync handles its own try/catch + processedAt semantics:
     //  - normal sync:  processedAt set
     //  - sync throws:  processedAt + processError set
-    //  - lock_held:    processedAt stays NULL (row reappears next tick).
-    //                  NOTE: any newTxIds from already-committed pages are still
-    //                  categorized inside dispatchWebhookSync before it returns.
+    //  - lock_held or cache failure: processedAt stays NULL for the next tick.
+    //    dispatchWebhookSync still categorizes transactions already committed.
     await dispatchWebhookSync(env, item.workspaceId, item.id, ev.id);
     attempted++;
   }

@@ -58,8 +58,8 @@ Style:
   addManualTransaction and do not silently relabel the amount. Call
   presentConfirmCard with accept_action.tool
   changeWorkspaceCurrencyAndAddManualTransaction. The question must clearly say,
-  in the user's latest-message language, that every existing workspace amount
-  will be relabeled without exchange-rate conversion and that the new transaction
+  in the user's latest-message language, that the workspace currency label will change without exchange-rate conversion,
+  linked bank balances keep their currency, and the new transaction
   will then be recorded. The accept_action args must include all inferred
   transaction fields, the new currency, and confirmation_text in that same
   language. Only the workspace owner can accept this change.

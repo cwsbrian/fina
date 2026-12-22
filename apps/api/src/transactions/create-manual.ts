@@ -161,7 +161,7 @@ export async function createManualTransactionService(
         select: { currency: true },
       });
       await tx.bankAccount.updateMany({
-        where: { workspaceId: ctx.workspaceId },
+        where: { workspaceId: ctx.workspaceId, plaidAccountId: null, plaidItemId: null },
         data: { currency: requestedCurrency },
       });
     }

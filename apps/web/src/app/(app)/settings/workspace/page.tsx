@@ -170,7 +170,7 @@ export default function WorkspaceSettingsPage() {
     }
     if (
       !window.confirm(
-        "Change the currency label for this workspace? Existing amounts will not be converted.",
+        "Change the workspace currency label without converting amounts? Linked bank balances keep the currency reported by the bank.",
       )
     )
       return;

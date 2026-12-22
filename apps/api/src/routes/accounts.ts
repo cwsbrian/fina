@@ -1,3 +1,6 @@
+import type { BankAccount, PlaidItem } from "@prisma/client";
+import type { BankAccountDTO } from "@fina/shared";
+import { accountConnectionStatus } from "../plaid/balances.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { prisma } from "../db.js";
@@ -22,26 +25,16 @@ export const PatchAccountBody = z
   })
   .strict();
 
-function dto(a: {
-  id: string;
-  plaidItemId: string | null;
-  plaidAccountId: string | null;
-  name: string;
-  officialName: string | null;
-  mask: string | null;
-  type: string;
-  subtype: string | null;
-  currency: string;
-  status: string;
-  balanceCurrent: { toString: () => string } | null;
-  balanceAvailable: { toString: () => string } | null;
-  balanceLimit: { toString: () => string } | null;
-  archivedAt: Date | null;
-}): unknown {
+function dto(a: BankAccount & {
+  plaidItem?: Pick<PlaidItem, "workspaceId" | "status" | "errorCode" | "lastSyncAt"> | null;
+}): BankAccountDTO {
+  const isPlaidLinked = a.plaidAccountId !== null || a.plaidItemId !== null;
+  const item = a.plaidItem?.workspaceId === a.workspaceId ? a.plaidItem : null;
   return {
     id: a.id,
     plaidItemId: a.plaidItemId,
-    plaidAccountId: a.plaidAccountId,
+    plaidAccountId: isPlaidLinked ? a.id : null,
+    isPlaidLinked,
     name: a.name,
     officialName: a.officialName,
     mask: a.mask,
@@ -52,6 +45,10 @@ function dto(a: {
     balanceCurrent: a.balanceCurrent?.toString() ?? null,
     balanceAvailable: a.balanceAvailable?.toString() ?? null,
     balanceLimit: a.balanceLimit?.toString() ?? null,
+    balanceSource: isPlaidLinked ? "plaid_cached" : null,
+    lastBalanceSyncAt: a.lastBalanceSyncAt?.toISOString() ?? null,
+    plaidItemStatus: accountConnectionStatus(item, isPlaidLinked),
+    plaidItemLastSyncAt: item?.lastSyncAt?.toISOString() ?? null,
     archivedAt: a.archivedAt?.toISOString() ?? null,
   };
 }
@@ -71,6 +68,9 @@ export async function accountsRoutes(app: FastifyInstance): Promise<void> {
         where: {
           workspaceId: ctx.membership.workspaceId,
           ...(includeArchived ? {} : { archivedAt: null }),
+        },
+        include: {
+          plaidItem: { select: { workspaceId: true, status: true, errorCode: true, lastSyncAt: true } },
         },
         orderBy: { createdAt: "desc" },
       });
@@ -94,11 +94,11 @@ export async function accountsRoutes(app: FastifyInstance): Promise<void> {
         }
         const row = await prisma.bankAccount.findFirst({
           where: { id: req.params.accountId, workspaceId: ctx.membership.workspaceId },
-          select: { id: true, plaidAccountId: true },
+          select: { id: true, plaidAccountId: true, plaidItemId: true },
         });
         if (!row) return reply.code(404).send({ error: "not_found" });
         // Plaid-linked rows are managed by sync — block name/archive edits.
-        if (row.plaidAccountId !== null) {
+        if (row.plaidAccountId !== null || row.plaidItemId !== null) {
           return reply.code(400).send({ error: "not_editable" });
         }
         const data: { name?: string; archivedAt?: Date | null } = {};
