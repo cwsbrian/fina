@@ -69,7 +69,7 @@ const descriptions: Record<OperationName, string> = {
   update_workspace_member: "Change a member's role or transfer ownership; only the current owner may do this.",
   remove_workspace_member: "Leave a workspace or, as owner, remove another member.",
   update_workspace_currency: "Set a workspace's three-letter currency code; owner only.",
-  list_accounts: "List accounts in a workspace. Archived accounts are excluded unless requested.",
+  list_accounts: "List accounts in a workspace. Plaid balances are cached in their account currency. lastBalanceSyncAt is when Fina saved the cache, and plaidItemLastSyncAt is the transaction sync time. Archived accounts are excluded unless requested.",
   create_account: "Create a manual account in a workspace.",
   update_account: "Rename or archive a manual account; Plaid-linked accounts cannot be edited here.",
   list_transactions: "Search and page through workspace transactions using dates, account, category, review state, or text filters.",

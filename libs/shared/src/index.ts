@@ -37,6 +37,7 @@ export * from "./validation/dates.js";
 export * from "./validation/password.js";
 
 // UI-display helpers
+export * from "./format/account-balance.js";
 export * from "./format/identity.js";
 export * from "./format/date.js";
 

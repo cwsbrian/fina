@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ChatMessageBody,
+  accountBalanceDetails,
+  formatAccountBalance,
   isDueDateAtLeastOneMonth,
   minDueDateOneMonthUTC,
   type ChatMessageDTO,
@@ -206,8 +208,17 @@ function ChatBlock({
       case "accounts_list":
         return block.rows.map((row) => ({
           label: row.name,
-          amount: row.balance ?? undefined,
-          sub: row.institution ?? undefined,
+          amount: formatAccountBalance(row.balance, row.currency ?? block.currency),
+          sub: [
+            row.institution,
+            row.isLiability ? "Credit or loan balance" : null,
+            accountBalanceDetails({
+              plaidItemStatus: row.status ?? null,
+              lastBalanceSyncAt: row.lastBalanceSyncAt ?? null,
+              archivedAt: row.archivedAt ?? null,
+              ...(row.accountStatus ? { status: row.accountStatus } : {}),
+            }),
+          ].filter(Boolean).join(" · "),
         }));
       case "category_list":
         return block.rows.map((row) => ({ label: row.name }));
@@ -251,6 +262,15 @@ function ChatBlock({
         <div className={styles.chatHeadline}>
           {formatMoney(Number(block.headline.spent), block.currency ?? "CAD")} /{" "}
           {formatMoney(Number(block.headline.cap), block.currency ?? "CAD")}
+        </div>
+      )}
+      {block.type === "accounts_list" && block.assets != null && (
+        <div className={styles.chatHeadline}>
+          <div>Net balance {formatAccountBalance(block.total_balance, block.currency)}</div>
+          <small>
+            Assets {formatAccountBalance(block.assets, block.currency)} ·
+            Liabilities {formatAccountBalance(block.liabilities, block.currency)}
+          </small>
         </div>
       )}
       <div className={styles.chatRows}>

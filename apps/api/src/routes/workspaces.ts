@@ -148,7 +148,7 @@ export async function workspacesRoutes(app: FastifyInstance): Promise<void> {
         const updated = await prisma.$transaction(async (tx) => {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${wsId}))`;
           await tx.bankAccount.updateMany({
-            where: { workspaceId: wsId },
+            where: { workspaceId: wsId, plaidAccountId: null, plaidItemId: null },
             data: { currency: parsed.data.currency },
           });
           return await tx.workspace.update({

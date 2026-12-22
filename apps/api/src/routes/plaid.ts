@@ -8,6 +8,7 @@ import { withRateLimit } from "../auth/rate-limit.js";
 import { effectiveTier } from "../auth/tier.js";
 import { plaidClient, mapPlaidError, PLAID_PRODUCTS, PLAID_COUNTRY_CODES } from "../plaid/client.js";
 import { storeAccessToken } from "../plaid/items.js";
+import { cachedBalanceFields } from "../plaid/balances.js";
 import { syncTransactions } from "../plaid/sync.js";
 import { categorizeNewTransactions } from "../categorize/service.js";
 import { withWorkspaceLock } from "../locks/workspace.js";
@@ -193,6 +194,7 @@ export async function plaidRoutes(app: FastifyInstance): Promise<void> {
         access_token: exch.data.access_token,
       });
 
+      const balancesFetchedAt = new Date();
       const cleanupInput: ExchangedItemCleanup = {
         workspaceId: ctx.membership.workspaceId,
         connectedBy: ctx.session.userId,
@@ -278,11 +280,8 @@ export async function plaidRoutes(app: FastifyInstance): Promise<void> {
                 mask: a.mask ?? null,
                 type: a.type,
                 subtype: a.subtype ?? null,
-                currency: a.balances?.iso_currency_code ?? "CAD",
-                balanceCurrent: a.balances?.current ?? null,
-                balanceAvailable: a.balances?.available ?? null,
-                balanceLimit: a.balances?.limit ?? null,
-                lastBalanceSyncAt: new Date(),
+                currency: wsLocked.currency,
+                ...cachedBalanceFields(a.balances, balancesFetchedAt),
               },
             });
           }
@@ -384,7 +383,9 @@ export async function plaidRoutes(app: FastifyInstance): Promise<void> {
     let transactionCount = 0;
     let syncOk = true;
     try {
-      const syncPromise = syncTransactions(app.fina.env, verifiedWsId, plaidItemId);
+      const syncPromise = syncTransactions(app.fina.env, verifiedWsId, plaidItemId, {
+        balancesAlreadyFetched: true,
+      });
       const r = await Promise.race([
         syncPromise,
         new Promise<{ skipped: "deadline" }>((resolve) =>

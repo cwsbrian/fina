@@ -1,7 +1,9 @@
 import { Prisma } from "@prisma/client";
+import type { PlaidSyncDTO } from "@fina/shared";
 import type { Env } from "../env.js";
 import { prisma } from "../db.js";
 import { plaidClient, isPlaidErrorCode, isPlaidApiError, sanitizePlaidError, mapPlaidError } from "./client.js";
+import { refreshCachedBalances } from "./balances.js";
 import { readAccessToken } from "./items.js";
 import { lockPlaidItem, SyncLockHeld } from "./lock.js";
 import { HttpError } from "../auth/context.js";
@@ -11,14 +13,7 @@ import { logWarn } from "../logger.js";
 import { normalizeMerchant } from "../categorize/normalize.js";
 import { applyMerchantExclusion, classifyPlaidBudgetImpact } from "../transactions/budget-impact.js";
 
-// `skipped` carries the partial counters from any pages that DID commit
-// before the lock was lost (final-tx race) — the page-level commits are
-// real and the user can see them. So the skipped variant uses `number`,
-// not literal 0. Routes that re-emit a "lock_held" response can still pass
-// zero-counters at the boundary if they prefer; the type doesn't force it.
-export type SyncResult =
-  | { added: number; modified: number; removed: number; newTxIds: string[] }
-  | { skipped: "lock_held"; added: number; modified: number; removed: number; newTxIds: string[] };
+export type SyncResult = PlaidSyncDTO & { newTxIds: string[] };
 
 // Plan 1E-time: anchor date-only Plaid input at UTC noon so user-timezone
 // day-boundary filters classify the row into the intended local day across
@@ -74,20 +69,25 @@ async function requireSyncablePlaidItem(
   tx: Prisma.TransactionClient,
   workspaceId: string,
   plaidItemId: string,
-): Promise<{ lastCursor: string | null }> {
+): Promise<{ lastCursor: string | null; lastSyncAt: Date | null }> {
   await lockPlaidItem(tx, plaidItemId);
   const item = await tx.plaidItem.findUnique({
     where: { id: plaidItemId },
-    select: { workspaceId: true, status: true, lastCursor: true },
+    select: { workspaceId: true, status: true, lastCursor: true, lastSyncAt: true },
   });
   if (!item || item.workspaceId !== workspaceId || item.status === "disconnected") {
     throw new HttpError(404, "not_found", "plaid_item not found in workspace");
   }
-  return { lastCursor: item.lastCursor ?? null };
+  return item;
 }
 
-export async function syncTransactions(env: Env, workspaceId: string, plaidItemId: string): Promise<SyncResult> {
-  let preflight: { lastCursor: string | null };
+export async function syncTransactions(
+  env: Env,
+  workspaceId: string,
+  plaidItemId: string,
+  options?: { balancesAlreadyFetched?: true },
+): Promise<SyncResult> {
+  let preflight: Awaited<ReturnType<typeof requireSyncablePlaidItem>>;
   try {
     preflight = await prisma.$transaction((tx) =>
       requireSyncablePlaidItem(tx, workspaceId, plaidItemId),
@@ -146,56 +146,50 @@ export async function syncTransactions(env: Env, workspaceId: string, plaidItemI
       // see the final-page tx after the loop. That way under any mid-loop
       // failure the next sync simply re-fetches from the original cursor;
       // partial-unique index makes the upserts idempotent.
-      try {
-        await withWorkspaceLock(workspaceId, async (tx) => {
-          await requireSyncablePlaidItem(tx, workspaceId, plaidItemId);
-          for (const t of pageData.added) {
-            const result = await upsertAdded(tx, t, plaidItemId, workspaceId);
-            if (result.kind === "inserted") newTxIds.push(result.localId);
-            added++;
-          }
-          for (const t of pageData.modified) { await upsertModified(tx, t, workspaceId); modified++; }
-          for (const t of pageData.removed)  { await markRemoved(tx, t.transaction_id, workspaceId); removed++; }
-        });
-      } catch (e) {
-        if (e instanceof SyncLockHeld) {
-          // Pass through whatever counters previous pages already committed
-          // (the per-page tx is the unit of durability — earlier pages are
-          // safely on disk even though this one rolled back). The route
-          // returns the shape verbatim so the UI can show "got N before
-          // yielding to another sync."
-          return { skipped: "lock_held", added, modified, removed, newTxIds };
-        }
-        throw e;
-      }
+      await withWorkspaceLock(workspaceId, async (tx) => {
+        const { lastCursor } = await requireSyncablePlaidItem(tx, workspaceId, plaidItemId);
+        if (lastCursor !== originalCursor) throw new SyncLockHeld();
 
+        for (const t of pageData.added) {
+          const result = await upsertAdded(tx, t, plaidItemId, workspaceId);
+          if (result.kind === "inserted") newTxIds.push(result.localId);
+          added++;
+        }
+        for (const t of pageData.modified) { await upsertModified(tx, t, workspaceId); modified++; }
+        for (const t of pageData.removed)  { await markRemoved(tx, t.transaction_id, workspaceId); removed++; }
+      });
       cursor = pageData.next_cursor;
       if (!pageData.has_more) break;
     }
 
-    // ---- Final tx: commit lastCursor + lastSyncAt + status=active ----
-    // Same row lock as per-page so disconnect can't slip in here either.
-    try {
-      await prisma.$transaction(async (tx) => {
-        await requireSyncablePlaidItem(tx, workspaceId, plaidItemId);
-        await tx.plaidItem.updateMany({
-          where: { id: plaidItemId, status: { not: "disconnected" } },
-          data: { lastCursor: cursor, lastSyncAt: new Date(), status: "active", errorCode: null },
-        });
+    // Bind the balance request to this committed sync. The Item lock makes
+    // lastSyncAt unique even if two runs finish within the same millisecond.
+    const lastSyncAt = await prisma.$transaction(async (tx) => {
+      const item = await requireSyncablePlaidItem(tx, workspaceId, plaidItemId);
+      if (item.lastCursor !== originalCursor) throw new SyncLockHeld();
+      const syncedAt = new Date(Math.max(Date.now(), (item.lastSyncAt?.getTime() ?? 0) + 1));
+      await tx.plaidItem.update({
+        where: { id: plaidItemId },
+        data: { lastCursor: cursor, lastSyncAt: syncedAt, status: "active", errorCode: null },
       });
-    } catch (e) {
-      if (e instanceof SyncLockHeld) {
-        return { skipped: "lock_held", added, modified, removed, newTxIds };
-      }
-      throw e;
-    }
+      return syncedAt;
+    });
 
-    return { added, modified, removed, newTxIds };
+    if (options?.balancesAlreadyFetched) return { added, modified, removed, newTxIds };
+
+    const balanceRefresh = await refreshCachedBalances(env, {
+      workspaceId, plaidItemId, accessToken, lastSyncAt,
+    });
+    return { added, modified, removed, newTxIds, ...(balanceRefresh ? { balanceRefresh } : {}) };
   } catch (e) {
+    if (e instanceof SyncLockHeld) {
+      // Earlier pages may have committed before another sync advanced the cursor.
+      return { skipped: "lock_held", added, modified, removed, newTxIds };
+    }
     // Persist status in a SEPARATE short tx so it survives the rethrow.
     if (isPlaidErrorCode(e, "ITEM_LOGIN_REQUIRED")) {
       await prisma.plaidItem.updateMany({
-        where: { id: plaidItemId, status: { not: "disconnected" } },
+        where: { id: plaidItemId, workspaceId, lastSyncAt: preflight.lastSyncAt, status: { not: "disconnected" } },
         data: { status: "relink_required", errorCode: "ITEM_LOGIN_REQUIRED" },
       });
       throw mapPlaidError(e); // 409 plaid_login_required
@@ -203,7 +197,7 @@ export async function syncTransactions(env: Env, workspaceId: string, plaidItemI
     if (isPlaidApiError(e)) {
       const s = sanitizePlaidError(e);
       await prisma.plaidItem.updateMany({
-        where: { id: plaidItemId, status: { not: "disconnected" } },
+        where: { id: plaidItemId, workspaceId, lastSyncAt: preflight.lastSyncAt, status: { not: "disconnected" } },
         data: { status: "error", errorCode: s.error_code ?? "unknown" },
       });
       throw mapPlaidError(e); // 502 plaid_unavailable

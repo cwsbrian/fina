@@ -27,7 +27,7 @@ export const changeWorkspaceCurrencyAndAddManualTransaction: ToolDef<Args, Resul
   name: "changeWorkspaceCurrencyAndAddManualTransaction",
   description:
     "Atomically change the current workspace currency and add the requested manual transaction. " +
-    "This relabels every existing workspace amount without exchange-rate conversion, so NEVER call it directly. " +
+    "This changes the workspace currency label without exchange-rate conversion and keeps the currency of linked bank balances, so NEVER call it directly. " +
     "Use it only as the accept_action of presentConfirmCard after the user states a transaction currency that differs from the Current state workspace currency.",
   args: Args,
   async run(ctx, args) {

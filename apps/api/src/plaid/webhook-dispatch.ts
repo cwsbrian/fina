@@ -12,8 +12,7 @@ import { checkBackgroundSyncGate } from "../cron/tier-gate.js";
  * Result handling:
  *  - normal sync → processedAt set, processError null
  *  - sync threw   → processedAt set, processError = err.message
- *  - lock_held    → processedAt LEFT NULL (1B-cron retries; competing sync
- *                   may have started before this Plaid delta existed)
+ *  - lock_held or cache refresh failed → processedAt stays NULL for cron
  *
  * In all "data committed" cases (normal + lock_held) we still call
  * categorizeNewTransactions on the newTxIds returned, so categories land
@@ -80,8 +79,8 @@ export async function dispatchWebhookSync(
       });
     }
 
-    if ("skipped" in r) {
-      // lock_held — leave processedAt NULL so cron retries.
+    if (r.skipped || r.balanceRefresh === "failed") {
+      // Leave processedAt NULL for cron, even if transactions already committed.
       return;
     }
 
